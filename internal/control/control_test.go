@@ -320,3 +320,77 @@ func TestStateSurvivesRestart(t *testing.T) {
 		t.Fatal(rs)
 	}
 }
+
+func TestStopDuringReview(t *testing.T) {
+	f := setup(t)
+	f.cfg.Sampling = true
+	entered := make(chan struct{}, 2)
+	resume := make(chan struct{})
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		entered <- struct{}{}
+		<-resume
+		fmt.Fprint(w, `{"choices":[{"message":{"content":"{\"probability\":0.55,\"reason\":\"review\"}"}}]}`)
+	}))
+	defer model.Close()
+	f.cfg.ModelURL = model.URL
+	f.write(t, f.now-15, 403, 80, "signal")
+	finished := make(chan error, 1)
+	go func() { finished <- f.Scan(f.now) }()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		close(resume)
+		t.Fatal("review never ran")
+	}
+	err := f.Action("emergency", "all", f.now+1, false)
+	close(resume)
+	must(t, err)
+	must(t, <-finished)
+	must(t, f.Scan(f.now+2))
+	events, err := f.events("")
+	must(t, err)
+	v, err := f.page("overview", "", f.now+2)
+	must(t, err)
+	samples, err := get(f.Control, "samples", []Sample{})
+	must(t, err)
+	if !v.Hold || len(samples) != 0 || len(events) != 0 || len(*f.snapshot.Load()) != 0 {
+		t.Fatal("review survived stop")
+	}
+	must(t, f.Action("mode", "shadow", f.now+3, false))
+	f.cfg.ModelURL = ""
+	must(t, f.Scan(f.now+4))
+	events, err = f.events("")
+	must(t, err)
+	if len(events) != 1 {
+		t.Fatal("observation did not resume")
+	}
+}
+
+func TestEvaluationIsolation(t *testing.T) {
+	f, e := live(t)
+	cfg := f.cfg
+	cfg.StateDB = filepath.Join(t.TempDir(), "unused.sqlite")
+	cfg.Model = "local-fixture"
+	cfg.Webhook = cfg.Admin
+	rows, err := Evaluate(cfg, f.now)
+	must(t, err)
+	if len(rows) != 1 || !rows[0].Baseline || rows[0].Replay == nil || *rows[0].Replay != *e.Replay || f.snapshot.Load() != nil {
+		t.Fatal("isolated replay diverged")
+	}
+	b, err := json.Marshal(rows)
+	must(t, err)
+	for _, secret := range []string{testHost, "phoenix", "192.0.2.1", e.ID, cfg.Token} {
+		if strings.Contains(string(b), secret) {
+			t.Fatal("unmasked evaluation output")
+		}
+	}
+	if _, err := os.Stat(cfg.StateDB); !os.IsNotExist(err) {
+		t.Fatal("evaluation opened SQLite")
+	}
+	cfg.ModelURL = ""
+	rows, err = Evaluate(cfg, f.now)
+	must(t, err)
+	if len(rows) != 1 || rows[0].Confidence != nil || rows[0].Replay != nil {
+		t.Fatal("statistics invoked reviewer")
+	}
+}

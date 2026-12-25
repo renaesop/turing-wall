@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -96,5 +97,80 @@ func TestHello(t *testing.T) {
 		SupportedVersions: []uint16{0x1a1a, 0x0304}, SupportedProtos: []string{"h2"}, Extensions: []uint16{0, 16, 23}})
 	if !strings.HasPrefix(fp, "t13d0203h2_") {
 		t.Fatal(fp)
+	}
+}
+
+func TestHeaderOrder(t *testing.T) {
+	h := []string{"Host", "Referer", "Accept", "Cookie", "User-Agent"}
+	if got := ja4hAB("GET", "en-US,en;q=0.9", 1, 1, h); got != "ge11cr03enus_"+digest("Host,Accept,User-Agent") {
+		t.Fatal(got)
+	}
+	a := ja4hAB("POST", "de", 2, 0, []string{":path", "accept", "user-agent"})
+	b := ja4hAB("POST", "de", 2, 0, []string{"user-agent", "accept"})
+	if !strings.HasPrefix(a, "po20nn02de00_") || a == b || ja4hAB("GET", "en", 1, 1, nil) != "" {
+		t.Fatal(a, b)
+	}
+}
+
+func TestSamplingLimits(t *testing.T) {
+	for _, tc := range []struct {
+		mime, input      string
+		sample, observed bool
+	}{
+		{"application/json", `{"token":{"data":"private"},"password":"private","operationName":"Fetch"}`, true, true},
+		{"application/graphql", "query Fetch { private }", false, true},
+		{"application/x-www-form-urlencoded", "api_key=private&name=private", true, true},
+		{"text/plain", strings.Repeat("private", 501), true, true},
+		{"text/plain", "private", false, false},
+		{"multipart/form-data; boundary=blob", "private", true, false},
+		{"application/octet-stream", "private", true, false},
+	} {
+		kind := bodyKind(tc.mime, tc.sample)
+		if (kind != "") != tc.observed {
+			t.Fatal(tc.mime)
+		}
+		if kind == "" {
+			continue
+		}
+		body := &tap{ReadCloser: io.NopCloser(strings.NewReader(tc.input)), kind: kind}
+		got, err := io.ReadAll(body)
+		if err != nil || string(got) != tc.input || len(body.buf) > 2048 {
+			t.Fatal("body changed")
+		}
+		row := map[string]any{}
+		body.metadata(row, tc.sample)
+		b, err := json.Marshal(row)
+		if err != nil || strings.Contains(string(b), "private") || (row["sample"] != nil) != tc.sample {
+			t.Fatalf("unexpected metadata %s", b)
+		}
+		if kind == "json" && row["sample"].(map[string]string)["token"] != "[REDACTED]" {
+			t.Fatal("sensitive type exposed")
+		}
+		if len(got) > 2048 && row["body_truncated"] != true {
+			t.Fatal("missing truncation flag")
+		}
+	}
+}
+
+func TestRelativeTTL(t *testing.T) {
+	for _, ttl := range []int64{-1, 0, 1, 7200, 7201} {
+		s := snapshot{Until: 160, Rules: []rule{{ID: "r", Action: "shadow", Expression: good, TTL: ttl}}}
+		err := s.compile(100)
+		if ttl >= 1 && ttl <= 7200 {
+			if err != nil || s.Rules[0].Expires != 100+ttl {
+				t.Fatal(ttl, err)
+			}
+		} else if err == nil {
+			t.Fatal("invalid relative TTL admitted")
+		}
+	}
+	for _, r := range []rule{
+		{ID: "r", Action: "block", TTL: 60, Expires: 120, Expression: good},
+		{ID: "r", Action: "block", TTL: 60, Expression: `host in ["a","b"] && asn == 12 && ja4=="fp"`},
+	} {
+		s := snapshot{Until: 150, Rules: []rule{r}}
+		if s.compile(100) == nil {
+			t.Fatal("ambiguous envelope admitted")
+		}
 	}
 }

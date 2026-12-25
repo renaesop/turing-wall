@@ -29,31 +29,51 @@ The console uses Go templates and bundled [HTMX](../internal/control/static/htmx
 
 ### From a request to a decision
 
-1. **Observe.** The gateway evaluates compiled temporary rules before Coraza and the upstream. It derives client addresses from the TCP peer and fingerprints from the local TLS handshake. It ignores client-supplied fingerprint headers. Go exposes an unordered header set, so `header_set` is a separate signal and `ja4h` is empty by default. The gateway accepts HTTP/1.1 and HTTP/2.
+1. **Observe.** The gateway evaluates compiled temporary rules before Coraza and the upstream. It derives client addresses from the TCP peer and fingerprints from the local TLS handshake. It ignores client-supplied fingerprint headers. For HTTP/1.1 and HTTP/2, `ja4h` holds the request and ordered header name components (`JA4H_ab`). It omits both cookie hash components. `header_set` is an independent, order-insensitive signal.
 2. **Record.** A bounded queue writes hourly UTC JSONL files. If the queue fills, the gateway drops telemetry to keep serving traffic. Retention is at least 14 days and increases for longer observation periods. Raw bodies, credentials in Cookie and Authorization headers, and query strings stay out of the default access log. Treat paths, IP addresses, truncated user agents, and JSON key names as sensitive. Review upstream and error logs separately.
-3. **Detect.** Every ten minutes, DuckDB compares each site's 403/404 rate, route entropy, endpoint volume, and fingerprint consistency with the same time of day across the preceding week. The analysis excludes release windows and trusted fingerprints. Site profiles list the top 20 routes. [Log ingestion](../internal/logs/logs.go) accepts Unix seconds and ISO 8601 timestamps.
-4. **Review.** Each analysis window assigns aliases to hosts and IPs and masks unfamiliar path segments. An optional model reviews the evidence from two perspectives in parallel. Both must support a malicious interpretation above the confidence threshold before a third call drafts a rule. The model receives aggregate data, including fingerprints, ASNs, and masked routes. Assess the privacy implications before enabling external review. Missing or invalid results produce alerts only.
+3. **Detect.** Every ten minutes, DuckDB compares each site's 403/404 rate, route entropy, endpoint volume, and fingerprint consistency with the same time of day across the preceding week. A `release: true` flag on imported metadata suppresses that cluster for the current window. The scanner also filters trusted fingerprints. Site profiles list the top 20 routes. [Log ingestion](../internal/logs/logs.go) accepts Unix seconds and ISO 8601 timestamps.
+4. **Review.** Each analysis window assigns aliases to hosts and IPs and masks unfamiliar path segments. An optional model reviews the evidence from two perspectives in parallel. The controller takes the lower of the malicious probability and one minus the benign probability. A result from 0.40 through 0.75 queues the event for human inspection without drafting a rule. Only a result above 0.75 triggers a third call to draft a rule. The model receives aggregate data, including fingerprints, ASNs, and masked routes. Assess the privacy implications before enabling external review. Missing or invalid results produce alerts only.
 5. **Replay.** The control plane accepts a restricted subset of the Common Expression Language (CEL) with equality, membership, path `startsWith` and `contains`, and conjunctions. It binds the expression to one site and requires two distinct signals including a fingerprint or a known autonomous system number (ASN). A rule must match **less than 0.01%** of that site's historical requests and **more than 70%** of the current cluster. Both denominators must be nonzero. These ratios estimate overlap and coverage without ground-truth labels.
 6. **Enforce.** A site stays in Shadow until its baseline is ready. The initial mode then defaults to Review, which requires authenticated approval. Autonomous must be explicitly enabled and can only issue challenges automatically. Browser challenges use short-lived proof-of-work cookies and require JavaScript and a secure context. Non-GET requests are never retried automatically. Check compatibility before enabling challenges for machine clients.
+
+### Gateway build and rule updates
+
+Use `make gateway` or the Dockerfile with Go 1.26. The [Go build helper](../gateway/cmd/wirebuild/) observes field names before the HTTP parsers fold them into an unordered map. It uses temporary build overlays for the standard library and a private copy of the pinned HTTP/2 dependency. The helper leaves the Go installation and module cache untouched. It stops the build if the parser integration points change. Review these hooks on toolchain upgrades and run `make smoke` to test both negotiated protocols.
+
+The observer captures at most 128 field names for fingerprinting. A request over this limit or a build without these hooks yields an empty `ja4h`. The gateway ignores client claims about fingerprints. It does not inspect raw TCP SYN packets or derive JA4T from a remote address.
+
+The [storage and gateway interfaces](../internal/control/adapters.go) keep one snapshot per review window and publish a whole replacement rule set. The controller sends absolute expiry times to preserve deadlines across retries. The gateway also accepts a relative `ttl_seconds` of 1 through 7,200 in place of `expires`. The snapshot lease is independent of each rule's lifetime. Use the authenticated console for operational changes and keep Caddy Admin on the shared loopback interface.
 
 ### Expiry and recovery
 
 Temporary rules start with a two-hour lifetime. Operators can extend or revoke them. The controller checks every 30 seconds and retires rules with no matches for 30 minutes. If any protected site has at least 20 origin requests in five minutes and at least 5% return 5xx, the controller clears temporary rules globally and returns to Shadow. If the control plane disconnects, the gateway stops enforcing temporary rules within 90 seconds. The base CRS remains active.
 
+An emergency stop or automatic 5xx rollback clears pending approvals and sampling instructions. It also puts model review and rule updates on hold across restarts. The controller continues refreshing site profiles. Results from reviews already in flight cannot reapply rules. After checking the origin, use **Resume in Shadow** to restart observation. Select Review explicitly when ready.
+
 ## Configuration
 
-Start with [.env.example](../.env.example). Keep `LLM_BASE_URL` and `WEBHOOK_URL` empty to avoid external calls.
+Start with [.env.example](../.env.example). Leave the model URL, webhook URL and PagerDuty routing key empty for local-only operation.
 
 | Setting | Behavior |
 | --- | --- |
 | `SITE_ADDRESS` | Defaults to `http://:8090`. For JA4, terminate TLS at this gateway and configure a certificate and matching port mapping. |
 | `ASN_DB`, `COUNTRY_DB` | Optional MaxMind-compatible databases. Mount files from `data/geoip/` and set container paths under `/geoip/`. Unknown ASNs are zero and unknown countries are empty. |
-| `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY` | Optional OpenAI-compatible chat endpoint with strict JSON Schema support. Include `/v1` in the base URL. The images contain no model weights. |
-| `WEBHOOK_URL`, `WEBHOOK_KIND`, `CONSOLE_URL` | Optional Slack or Feishu notifications. Use `slack` or `feishu` and an HTTPS console URL reachable by operators. Links require authentication. |
+| `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY` | Optional OpenAI-compatible chat endpoint with strict JSON Schema support. Include `/v1` in the base URL and set the exact provider model ID. There is no automatic fallback to a different model. The images contain no model weights. |
+| `WEBHOOK_URL`, `WEBHOOK_KIND`, `CONSOLE_URL` | For Slack or Feishu, use `slack` or `feishu` and a webhook URL. Use an HTTPS console URL reachable by operators. Links require authentication. |
+| `SLACK_TEAM_ID`, `SLACK_SIGNING_SECRET`, `SLACK_APPROVERS` | Optional Slack interaction settings. Supply all three to enable signed challenge approvals. |
+| `PAGERDUTY_ROUTING_KEY` | Required when `WEBHOOK_KIND=pagerduty`. Leave `WEBHOOK_URL` empty. |
 | `SHADOW_DAYS` | Defaults to 7, adjustable up to 28. Each site needs consecutive active days, sufficient elapsed time, and fresh traffic before leaving observation. |
 | `TOP_N`, `MIN_REQUESTS`, `SCRIPT_JA4` | Review up to 5 candidates per window with at least 20 requests per cluster by default. List known script fingerprints separated by commas. |
-| `SAMPLING_ENABLED` | Off by default. When enabled, sample only selected site, JA4, and ASN combinations for five minutes. Record redacted structure for complete JSON up to 2 KiB. |
+| `SAMPLING_ENABLED` | Off by default. When enabled, sample only selected site, JA4, and ASN combinations for five minutes. Inspect at most the first 2 KiB consumed by the upstream handler. Complete JSON and form bodies yield redacted key structure. Plain text and truncated bodies yield a redaction marker. Multipart, binary and encoded payloads are skipped. |
 | `LOG_DIR`, `STATE_DB`, `CADDY_ADMIN`, `CONTROL_LISTEN` | Override the log directory, SQLite file, gateway admin endpoint, and console listener for standalone operation. |
+
+## Alerts and approvals
+
+Slack and Feishu cards link to the authenticated event. PagerDuty uses the Events API v2 with the event ID as the deduplication key. The card contains aggregate evidence and, when applicable, both replay ratios and the masked proposal. Treat webhook URLs, routing keys and app signing secrets as credentials.
+
+For one-click Slack challenges, configure the Slack app's incoming webhook and interactivity for the same workspace. Set `SLACK_APPROVERS` to comma-separated Slack member IDs. Route only `POST /callbacks/slack` to the control plane over HTTPS, preserving the raw form body and Slack signature headers. Keep the rest of the console private. If the callback is unavailable, leave these three settings empty and use the authenticated console.
+
+The callback verifies the signing secret, five-minute request timestamp, workspace, member and pending decision. It can approve a two-hour challenge in Review mode. A second click cannot extend the rule. Block decisions stay on the authenticated administration interface.
 
 ## Administration
 

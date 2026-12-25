@@ -8,7 +8,7 @@ start: init
 	docker compose up -d --build --wait
 
 gateway:
-	CGO_ENABLED=0 go build -mod=readonly -trimpath -o gateway/caddy ./gateway/cmd/caddy
+	CGO_ENABLED=0 go run -mod=readonly ./gateway/cmd/wirebuild gateway/caddy
 
 control:
 	CGO_ENABLED=1 go build -mod=readonly -trimpath -o bin/turing-wall ./cmd/turing-wall

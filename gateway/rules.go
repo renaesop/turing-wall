@@ -3,6 +3,7 @@ package gateway
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"regexp"
 	"sort"
@@ -19,6 +20,7 @@ type rule struct {
 	Action     string `json:"action"`
 	Expression string `json:"expression"`
 	Expires    int64  `json:"expires"`
+	TTL        int64  `json:"ttl_seconds,omitempty"`
 	program    cel.Program
 }
 
@@ -53,7 +55,7 @@ func replace(w http.ResponseWriter, r *http.Request) error {
 	var next snapshot
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 512<<10))
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&next) != nil || next.compile(time.Now().Unix()) != nil {
+	if decoder.Decode(&next) != nil || decoder.Decode(new(any)) != io.EOF || next.compile(time.Now().Unix()) != nil {
 		return caddy.APIError{HTTPStatus: 400, Err: invalid}
 	}
 	applied.Store(&next)
@@ -66,7 +68,7 @@ func (s *snapshot) compile(now int64) error {
 		return invalid
 	}
 	for _, v := range s.Samples {
-		if v.Expires > now+300 || v.ASN <= 0 || v.JA4 == "" || v.Host == "" {
+		if v.Expires <= now || v.Expires > now+300 || v.ASN <= 0 || v.JA4 == "" || v.Host == "" {
 			return invalid
 		}
 	}
@@ -86,6 +88,13 @@ func (s *snapshot) compile(now int64) error {
 	ids := map[string]bool{}
 	for i := range s.Rules {
 		r := &s.Rules[i]
+		if r.TTL != 0 {
+			if r.Expires != 0 || r.TTL < 1 || r.TTL > 7200 {
+				return invalid
+			}
+			r.Expires = now + r.TTL
+			r.TTL = 0
+		}
 		if ids[r.ID] || !idPattern.MatchString(r.ID) || order[r.Action] == 0 || r.Expires <= now || len(r.Expression) > 8192 {
 			return invalid
 		}
@@ -144,13 +153,13 @@ func allowed(expr *pb.Expr, fields map[string]bool) bool {
 	default:
 		return false
 	}
-	if field == "" || len(vals) == 0 || len(vals) > 16 {
+	if field == "" || len(vals) == 0 || len(vals) > 16 || field == "host" && (len(vals) != 1 || fields["host"]) {
 		return false
 	}
 	for _, v := range vals {
 		lit := v.GetConstExpr()
 		if field == "asn" {
-			if lit.GetInt64Value() <= 0 {
+			if lit.GetInt64Value() <= 0 || lit.GetInt64Value() > 4294967295 {
 				return false
 			}
 		} else if lit.GetStringValue() == "" {

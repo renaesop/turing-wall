@@ -55,6 +55,9 @@ func Parse(expr, host string, m *Mapping) (Rule, error) {
 	}
 	seen := map[string]bool{}
 	for _, t := range r.terms {
+		if t.field == "host" && (seen["host"] || len(t.values) != 1) {
+			return Rule{}, ErrRule
+		}
 		seen[t.field] = true
 	}
 	dimensions := 0
@@ -181,4 +184,18 @@ func (r Rule) SQL(project bool) (string, []any) {
 		params = append(params, t.values...)
 	}
 	return strings.Join(clauses, " AND "), params
+}
+
+// RequiredFields returns the inputs that must be observed to evaluate all
+// predicates. Missing telemetry must never count as a successful negative.
+func (r Rule) RequiredFields() []string {
+	fields := []string{}
+	seen := map[string]bool{}
+	for _, t := range r.terms {
+		if !seen[t.field] {
+			fields = append(fields, t.field)
+			seen[t.field] = true
+		}
+	}
+	return fields
 }

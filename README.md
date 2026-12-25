@@ -65,6 +65,8 @@ Both checks pass. **That one historical match still matters.** The rule covers e
 
 Temporary rules start with a **two-hour lifetime**. The controller retires idle rules after 30 minutes. If the controller goes offline, the gateway stops applying temporary rules within 90 seconds of the last sync. The base OWASP rules stay active.
 
+Use [Slack or Feishu cards and PagerDuty alerts](docs/operations.md#alerts-and-approvals) to bring evidence to your team. Approved Slack users can issue a two-hour challenge directly from the card.
+
 See [expiry and recovery](docs/operations.md#expiry-and-recovery) for the origin error threshold and [administration](docs/operations.md#administration) for the emergency stop.
 
 ## Under the hood
@@ -79,7 +81,7 @@ Turing Wall runs on a single node. No separate database service or frontend buil
 
 ## Development
 
-With Go 1.26, Make, a C/C++ toolchain, and OpenSSL installed, run the Go tests and exercise a live rule change against a local TLS fixture.
+With Go 1.26, Make, a C/C++ toolchain, and OpenSSL installed, run the Go tests and exercise the full review loop against a local TLS gateway. The smoke test uses a simulated reviewer and requires no API key.
 
 ```sh
 make test

@@ -34,8 +34,18 @@ func config() (control.Config, error) {
 	c := control.Config{
 		Token: os.Getenv("ADMIN_TOKEN"), LogDir: env("LOG_DIR", "data/logs"), StateDB: env("STATE_DB", "data/control.sqlite"),
 		Admin: env("CADDY_ADMIN", "http://127.0.0.1:2019"), Console: env("CONSOLE_URL", "http://127.0.0.1:8180"),
-		ModelURL: os.Getenv("LLM_BASE_URL"), Model: env("LLM_MODEL", "qwen3.5:35b"), ModelKey: os.Getenv("LLM_API_KEY"),
+		ModelURL: os.Getenv("LLM_BASE_URL"), Model: os.Getenv("LLM_MODEL"), ModelKey: os.Getenv("LLM_API_KEY"),
 		Webhook: os.Getenv("WEBHOOK_URL"), WebhookKind: env("WEBHOOK_KIND", "slack"),
+		SlackTeam: os.Getenv("SLACK_TEAM_ID"), SlackSecret: os.Getenv("SLACK_SIGNING_SECRET"),
+		PagerDutyKey: os.Getenv("PAGERDUTY_ROUTING_KEY"),
+	}
+	if c.ModelURL != "" && strings.TrimSpace(c.Model) == "" {
+		return c, errors.New("set LLM_MODEL explicitly when enabling model review")
+	}
+	for v := range strings.SplitSeq(os.Getenv("SLACK_APPROVERS"), ",") {
+		if v = strings.TrimSpace(v); v != "" {
+			c.SlackApprovers = append(c.SlackApprovers, v)
+		}
 	}
 	for v := range strings.SplitSeq(os.Getenv("SCRIPT_JA4"), ",") {
 		if v = strings.TrimSpace(v); v != "" {
@@ -70,23 +80,59 @@ func run() error {
 				return errors.New("unhealthy control plane")
 			}
 			return nil
+		case "evaluate":
+			fs := flag.NewFlagSet("evaluate", flag.ContinueOnError)
+			dir := fs.String("logs", "", "isolated metadata directory")
+			end := fs.Int64("end", 0, "exclusive end of a ten-minute window, in Unix seconds")
+			model := fs.Bool("with-model", false, "send masked candidates to the explicitly selected reviewer")
+			top := fs.Int("top", 5, "maximum number of candidates")
+			if err := fs.Parse(os.Args[2:]); err != nil {
+				return err
+			}
+			if fs.NArg() != 0 || *dir == "" || *end <= 0 {
+				return errors.New("use evaluate --logs DIR --end UNIX [--with-model]")
+			}
+			cfg := control.Config{LogDir: *dir, Days: 7, Top: *top, Min: 20}
+			if *model {
+				cfg.ModelURL = os.Getenv("LLM_BASE_URL")
+				cfg.Model = os.Getenv("LLM_MODEL")
+				cfg.ModelKey = os.Getenv("LLM_API_KEY")
+				if cfg.ModelURL == "" || cfg.Model == "" {
+					return errors.New("--with-model requires LLM_BASE_URL and LLM_MODEL in the process environment")
+				}
+			}
+			observations, err := control.Evaluate(cfg, *end)
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(os.Stdout).Encode(observations)
 		case "offline":
 			fs := flag.NewFlagSet("offline", flag.ContinueOnError)
 			normal := fs.String("normal", "", "directory with pinned normal traffic datasets")
 			zeek := fs.String("zeek", "", "Zeek HTTP JSON log")
-			expr := fs.String("expression", "", "optional CEL expression to project onto known fields")
+			expr := fs.String("expression", "", "restricted CEL expression")
+			labeled := fs.String("labeled", "", "normalized labeled JSON file")
+			limit := fs.Int64("limit-bytes", 0, "read complete Zeek lines in this byte prefix")
 			if err := fs.Parse(os.Args[2:]); err != nil {
 				return err
 			}
-			if (*normal == "") == (*zeek == "") || *zeek != "" && *expr != "" || fs.NArg() != 0 {
-				return errors.New("choose --normal DIR [--expression CEL] or --zeek FILE")
+			var inputs int
+			for _, input := range []string{*normal, *zeek, *labeled} {
+				if input != "" {
+					inputs++
+				}
+			}
+			if inputs != 1 || *zeek != "" && *expr != "" || *zeek == "" && *limit != 0 || *labeled != "" && *expr == "" || fs.NArg() != 0 {
+				return errors.New("choose --normal DIR [--expression CEL], --zeek FILE [--limit-bytes N], or --labeled FILE --expression CEL")
 			}
 			var result map[string]any
 			var err error
 			if *normal != "" {
 				result, err = logs.Benchmark(*normal, *expr)
+			} else if *labeled != "" {
+				result, err = logs.Labeled(*labeled, *expr)
 			} else {
-				result, err = logs.Zeek(*zeek)
+				result, err = logs.ZeekSample(*zeek, *limit)
 			}
 			if err != nil {
 				return err
@@ -95,7 +141,7 @@ func run() error {
 			output.SetIndent("", "  ")
 			return output.Encode(result)
 		default:
-			return fmt.Errorf("usage: turing-wall [health|offline]")
+			return fmt.Errorf("usage: turing-wall [health|offline|evaluate]")
 		}
 	}
 	cfg, err := config()

@@ -2,6 +2,7 @@ package logs
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
@@ -115,7 +116,7 @@ func Benchmark(root, expr string) (map[string]any, error) {
 		if err = db.QueryRow("SELECT count(*),count(DISTINCT path) FROM normal").Scan(&n, &unique); err != nil {
 			return nil, err
 		}
-		m := map[string]any{"normal": n, "unique_paths": unique}
+		m := map[string]any{"normal": n, "unique_paths": unique, "sha256": sum, "full_rule_evaluable": false}
 		if test != "" && n > 0 {
 			if err = db.QueryRow("SELECT count(*) FROM normal WHERE "+test, args...).Scan(&hits); err != nil {
 				return nil, err
@@ -136,7 +137,13 @@ type zeekRow struct {
 	ASN                    uint32
 }
 
-func Zeek(path string) (map[string]any, error) {
+func Zeek(path string) (map[string]any, error) { return ZeekSample(path, 0) }
+
+// ZeekSample optionally reads a byte prefix ending at the last complete line.
+func ZeekSample(path string, limit int64) (map[string]any, error) {
+	if limit < 0 {
+		return nil, errors.New("byte limit must be nonnegative")
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -153,7 +160,20 @@ func Zeek(path string) (map[string]any, error) {
 	}
 	defer out.Close()
 	enc := json.NewEncoder(out)
-	sc := bufio.NewScanner(f)
+	var input io.Reader = f
+	if limit > 0 {
+		input = io.LimitReader(f, limit)
+	}
+	sc := bufio.NewScanner(input)
+	if limit > 0 {
+		sc.Split(func(data []byte, atEOF bool) (int, []byte, error) {
+			if atEOF && !bytes.Contains(data, []byte{'\n'}) {
+				return len(data), nil, nil
+			}
+			return bufio.ScanLines(data, atEOF)
+		})
+	}
+	mapping := policy.NewMapping()
 	sc.Buffer(nil, 8<<20)
 	n, skipped := 0, 0
 	var first, last float64
@@ -171,7 +191,7 @@ func Zeek(path string) (map[string]any, error) {
 			last = ts
 		}
 		n++
-		if err := enc.Encode(map[string]any{"ts": ts, "host": r.Host, "path": pathOnly(r.URI), "client_ip": r.IP, "status": r.Status, "method": r.Method, "ja4": r.JA4, "asn": r.ASN}); err != nil {
+		if err := enc.Encode(map[string]any{"ts": ts, "host": mapping.Alias("host", r.Host), "path": mapping.Path(pathOnly(r.URI)), "client_ip": mapping.Alias("ip", r.IP), "status": r.Status, "method": r.Method, "ja4": r.JA4, "asn": r.ASN}); err != nil {
 			return nil, err
 		}
 	}

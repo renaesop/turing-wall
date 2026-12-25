@@ -102,3 +102,47 @@ func ja4(h *tls.ClientHelloInfo) string {
 	return fmt.Sprintf("t%s%s%02d%02d%s_%s_%s", ver, sni, min(len(ciphers), 99), min(count, 99), alpn,
 		digest(strings.Join(ciphers, ",")), digest(ext))
 }
+
+// ja4hAB retains only JA4H's request and ordered-name components. No
+// cookie names or values are fingerprinted. Missing order stays unknown.
+func ja4hAB(method, language string, major, minor int, order []string) string {
+	if len(order) == 0 || len(method) < 2 || major < 1 || major > 2 || minor < 0 || minor > 1 {
+		return ""
+	}
+	method = strings.ToLower(method[:2])
+	for _, ch := range method {
+		if ch < 'a' || ch > 'z' {
+			return ""
+		}
+	}
+	cookie, referer := "n", "n"
+	names := make([]string, 0, len(order))
+	for _, name := range order {
+		switch {
+		case strings.EqualFold(name, "Cookie"):
+			cookie = "c"
+		case strings.EqualFold(name, "Referer"):
+			referer = "r"
+		case strings.HasPrefix(name, ":"):
+		default:
+			names = append(names, name)
+		}
+	}
+	lang := []byte("0000")
+	i := 0
+	for j := 0; j < len(language) && i < 4; j++ {
+		b := language[j]
+		if b == '-' {
+			continue
+		}
+		if b >= 'A' && b <= 'Z' {
+			b += 'a' - 'A'
+		}
+		if b < 'a' || b > 'z' {
+			break
+		}
+		lang[i] = b
+		i++
+	}
+	return fmt.Sprintf("%s%d%d%s%s%02d%s_%s", method, major, minor, cookie, referer, min(len(names), 99), lang, digest(strings.Join(names, ",")))
+}

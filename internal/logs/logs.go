@@ -25,7 +25,8 @@ type Key struct {
 }
 type Group struct {
 	Key
-	N, IPs                 int64
+	N, IPs, Volume         int64
+	Normal                 float64
 	Err, Baseline, Score   float64
 	BaseErr                float64 `json:"base_err"`
 	Scan, Spread, Mismatch bool
@@ -270,6 +271,13 @@ func (s *Snapshot) Evidence(k Key) (ev Evidence, err error) {
 	return
 }
 
+// Qualifies uses integer thresholds so rounding cannot admit exact boundary
+// values. The form below also avoids overflow for large denominators.
+func (v Replay) Qualifies() bool {
+	return v.History > 0 && v.Cluster > 0 && v.FP >= 0 && v.TP <= v.Cluster &&
+		v.FP <= (v.History-1)/10000 && v.TP > (v.Cluster/10)*7+(v.Cluster%10)*7/10
+}
+
 func (s *Snapshot) Replay(r policy.Rule, k Key) (v Replay, err error) {
 	test, args := r.SQL(false)
 	stats := "SELECT count(*),count(*) FILTER(WHERE " + test + ") FROM "
@@ -278,7 +286,7 @@ func (s *Snapshot) Replay(r policy.Rule, k Key) (v Replay, err error) {
 		return
 	}
 	err = s.db.QueryRow(stats+"current_window WHERE host=? AND ja4=? AND asn=?", append(args, k.Host, k.JA4, k.ASN)...).Scan(&v.Cluster, &v.TP)
-	v.Passed = err == nil && v.History > 0 && v.Cluster > 0 && v.FP*10000 < v.History && v.TP*10 > v.Cluster*7
+	v.Passed = err == nil && v.Qualifies()
 	return
 }
 

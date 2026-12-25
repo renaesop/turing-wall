@@ -73,7 +73,7 @@ func (c *Control) sync(now int64) error {
 		}
 		samples = slices.DeleteFunc(samples, func(s Sample) bool { return s.Expires <= now })
 	}
-	err = Push(c.cfg.Admin, rules, now, samples)
+	err = c.gateway.Replace(now, rules, samples)
 	return errors.Join(err, put(c.db, "gateway", Gateway{err == nil, now}))
 }
 
@@ -85,15 +85,23 @@ func (c *Control) clear(now int64, reason string) error {
 		if err := put(tx, "mode", "shadow"); err != nil {
 			return err
 		}
+		if err := put(tx, "hold", reason != "shadow"); err != nil {
+			return err
+		}
 		return audit(tx, now, reason, "*")
 	})
 	if err != nil {
 		return err
 	}
+	c.generation++
 	return c.sync(now)
 }
 
 func (c *Control) Action(op, id string, now int64, auto bool) error {
+	return c.decide(op, id, now, auto, "")
+}
+
+func (c *Control) decide(op, id string, now int64, auto bool, slackUser string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if auto && op != "challenge" && op != "shadow" {
@@ -114,7 +122,11 @@ func (c *Control) Action(op, id string, now int64, auto bool) error {
 		if (id != "review" && id != "autonomous") || !c.ready(p, "", now) {
 			return denied
 		}
+		c.generation++
 		return c.transact(func(tx *sql.Tx) error {
+			if err := put(tx, "hold", false); err != nil {
+				return err
+			}
 			if err := put(tx, "mode", id); err != nil {
 				return err
 			}
@@ -156,6 +168,13 @@ func (c *Control) Action(op, id string, now int64, auto bool) error {
 	default:
 		return denied
 	}
+	held, err := get(c, "hold", false)
+	if err != nil {
+		return err
+	}
+	if held && op != "benign" {
+		return denied
+	}
 	es, err := c.events(id)
 	if err != nil {
 		return err
@@ -165,7 +184,7 @@ func (c *Control) Action(op, id string, now int64, auto bool) error {
 	}
 	e := es[0]
 	g := e.Group
-	if op == "benign" && (e.Status == "pending" || e.Status == "alert") {
+	if op == "benign" && (e.Status == "pending" || e.Status == "alert" || e.Status == "needs_review") {
 		return c.transact(func(tx *sql.Tx) error {
 			if err := override(tx, g.Key, true, now); err != nil {
 				return err
@@ -175,7 +194,10 @@ func (c *Control) Action(op, id string, now int64, auto bool) error {
 		})
 	}
 	mode := c.mode(p, g.Host, now)
-	if op == "benign" || e.Status != "pending" || e.Replay == nil || !e.Replay.Passed || now < e.TS || now-e.TS > 2*logs.Window ||
+	if slackUser != "" && (op != "challenge" || mode != "review") {
+		return denied
+	}
+	if op == "benign" || e.Status != "pending" || e.Replay == nil || !e.Replay.Passed || !e.Replay.Qualifies() || now < e.TS || now-e.TS > 2*logs.Window ||
 		(mode == "shadow" && op != "shadow") || auto && op == "challenge" && mode != "autonomous" || g.Host == "" {
 		return denied
 	}
@@ -204,6 +226,9 @@ func (c *Control) Action(op, id string, now int64, auto bool) error {
 		prefix := "manual/"
 		if auto {
 			prefix = "auto/"
+		}
+		if slackUser != "" {
+			prefix = "slack/" + slackUser + "/"
 		}
 		return audit(tx, now, prefix+op, id)
 	})
@@ -239,7 +264,7 @@ func (c *Control) Maintain(now int64) error {
 	var hits map[string]logs.Hit
 	var bad map[string]bool
 	if len(active) > 0 {
-		s, err := logs.Open(c.cfg.LogDir, now, true)
+		s, err := c.storage.Open(now, true)
 		if err != nil {
 			return err
 		}

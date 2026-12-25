@@ -30,17 +30,17 @@ type point struct {
 	Hour, Clusters, Hits int64
 }
 type view struct {
-	Page, Title, Mode           string
-	Good, Ready, Approve, Model bool
-	Last, Clusters, Hits, Peak  int64
-	Days, Total                 int
-	Chart                       []point
-	Events, Recent              []Event
-	Current                     *Event
-	Rules                       []Rule
-	Benign                      []logs.Fingerprint
-	Routes                      []logs.Route
-	Audit                       []Audit
+	Page, Title, Mode                 string
+	Good, Ready, Approve, Model, Hold bool
+	Last, Clusters, Hits, Peak        int64
+	Days, Total                       int
+	Chart                             []point
+	Events, Recent                    []Event
+	Current                           *Event
+	Rules                             []Rule
+	Benign                            []logs.Fingerprint
+	Routes                            []logs.Route
+	Audit                             []Audit
 }
 
 var ui = template.Must(template.New("index.html").Funcs(template.FuncMap{
@@ -78,6 +78,10 @@ func (c *Control) page(slug, id string, now int64) (v view, err error) {
 		return v, missing
 	}
 	p, err := get(c, "profile", logs.Profile{})
+	if err != nil {
+		return v, err
+	}
+	v.Hold, err = get(c, "hold", false)
 	if err != nil {
 		return v, err
 	}
@@ -230,6 +234,10 @@ func (c *Control) Handler() http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; style-src 'self' 'unsafe-inline'")
+		if r.Method == "POST" && r.URL.Path == "/callbacks/slack" && c.cfg.SlackSecret != "" {
+			c.slackCallback(w, r)
+			return
+		}
 		if r.URL.Path != "/healthz" {
 			auth := []byte(r.Header.Get("Authorization"))
 			if subtle.ConstantTimeCompare(auth, bearer) != 1 {

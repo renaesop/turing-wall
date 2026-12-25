@@ -15,6 +15,8 @@ import (
 )
 
 type Config struct {
+	SlackSecret, SlackTeam, PagerDutyKey                                                    string
+	SlackApprovers                                                                          []string
 	Token, LogDir, StateDB, Admin, Console, Webhook, WebhookKind, ModelURL, Model, ModelKey string
 	Days, Top, Min                                                                          int
 	Sampling                                                                                bool
@@ -22,13 +24,17 @@ type Config struct {
 }
 
 type Control struct {
-	cfg   Config
-	db    *sql.DB
-	mu    sync.Mutex // serialize decisions and all gateway replacements
-	scans sync.Mutex
+	cfg        Config
+	storage    Storage
+	gateway    GatewayAdapter
+	db         *sql.DB
+	mu         sync.Mutex // serialize decisions and all gateway replacements
+	scans      sync.Mutex
+	generation uint64 // protected by mu, invalidates in-flight reviews on operator changes
 }
 
 type Event struct {
+	ModelFailed                                              bool
 	ID, Status, Reason, Summary, Expression, Red, Ops, Draft string
 	TS                                                       int64
 	Group                                                    logs.Group
@@ -59,11 +65,21 @@ type Audit struct {
 }
 
 func New(cfg Config) (*Control, error) {
+	return NewWithAdapters(cfg, DuckDB{Dir: cfg.LogDir}, Caddy{Admin: cfg.Admin})
+}
+
+func NewWithAdapters(cfg Config, storage Storage, gateway GatewayAdapter) (*Control, error) {
+	if storage == nil || gateway == nil {
+		return nil, errors.New("storage and gateway adapters are required")
+	}
 	if len(cfg.Token) < 24 {
 		return nil, errors.New("ADMIN_TOKEN must contain at least 24 characters")
 	}
 	if cfg.Days < 7 || cfg.Days > 28 || cfg.Top < 1 || cfg.Top > 20 || cfg.Min < 5 {
 		return nil, errors.New("invalid SHADOW_DAYS, TOP_N or MIN_REQUESTS")
+	}
+	if err := validateAlerts(cfg); err != nil {
+		return nil, err
 	}
 	for _, dir := range []string{cfg.LogDir, filepath.Dir(cfg.StateDB)} {
 		if err := os.MkdirAll(dir, 0700); err != nil {
@@ -89,7 +105,7 @@ func New(cfg Config) (*Control, error) {
 		db.Close()
 		return nil, err
 	}
-	return &Control{db: db, cfg: cfg}, nil
+	return &Control{db: db, cfg: cfg, storage: storage, gateway: gateway}, nil
 }
 
 func (c *Control) Close() error { return c.db.Close() }

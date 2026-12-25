@@ -23,3 +23,17 @@ func TestConfiguration(t *testing.T) {
 		t.Fatal("invalid limit accepted")
 	}
 }
+
+func TestModelRequiresExplicitSelection(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("LLM_BASE_URL", "https://review.example/v1")
+	t.Setenv("LLM_MODEL", "")
+	if _, err := config(); err == nil {
+		t.Fatal("missing model selection")
+	}
+	t.Setenv("LLM_MODEL", "fixture")
+	c, err := config()
+	if err != nil || c.Model != "fixture" {
+		t.Fatal(err)
+	}
+}

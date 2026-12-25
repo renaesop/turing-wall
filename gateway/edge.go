@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -118,28 +119,94 @@ func (e *edge) writeLogs() {
 // Observe only bytes downstream has actually consumed. Never pre-read or replace a body.
 type tap struct {
 	io.ReadCloser
-	mu  sync.Mutex
-	buf []byte
+	mu    sync.Mutex
+	buf   []byte
+	total int64
+	kind  string
 }
 
 func (t *tap) Read(p []byte) (int, error) {
 	n, err := t.ReadCloser.Read(p)
 	t.mu.Lock()
-	t.buf = append(t.buf, p[:min(n, 2049-len(t.buf))]...)
+	t.total += int64(n)
+	t.buf = append(t.buf, p[:min(n, 2048-len(t.buf))]...)
 	t.mu.Unlock()
 	return n, err
 }
 
 var opName = regexp.MustCompile("^[A-Za-z_][A-Za-z_0-9]{0,63}$")
 
+var sensitiveKey = regexp.MustCompile("(?i)pass(word|wd)?|token|secret|authorization|cookie|api[_-]?key|credential")
+
+func bodyKind(contentType string, sampling bool) string {
+	mime, _, _ := strings.Cut(contentType, ";")
+	mime = strings.ToLower(strings.TrimSpace(mime))
+	switch {
+	case mime == "application/json" || (strings.HasPrefix(mime, "application/") && strings.HasSuffix(mime, "+json")):
+		return "json"
+	case mime == "application/graphql":
+		return "graphql"
+	case sampling && mime == "application/x-www-form-urlencoded":
+		return "form"
+	case sampling && strings.HasPrefix(mime, "text/"):
+		return "text"
+	}
+	return ""
+}
+
+var graphqlName = regexp.MustCompile(`^\s*(?:query|mutation|subscription)\s+([a-zA-Z_][a-zA-Z_0-9]{0,63})\b`)
+
 func (t *tap) metadata(row map[string]any, sampling bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if len(t.buf) == 0 || len(t.buf) > 2048 {
+	if len(t.buf) == 0 {
 		return
 	}
-	var obj map[string]any
-	if json.Unmarshal(t.buf, &obj) != nil {
+	if row["body_len"] == int64(0) {
+		row["body_len"] = t.total
+	}
+	var counts [256]int
+	for _, b := range t.buf {
+		counts[b]++
+	}
+	var entropy float64
+	for _, n := range counts {
+		if n > 0 {
+			p := float64(n) / float64(len(t.buf))
+			entropy -= p * math.Log2(p)
+		}
+	}
+	row["body_entropy"] = entropy
+	if sampling {
+		row["sample"] = map[string]string{"content": "[REDACTED]", "type": t.kind}
+	}
+	if t.total > 2048 {
+		row["body_truncated"] = true
+		return
+	}
+	obj := map[string]any{}
+	switch t.kind {
+	case "json":
+		if json.Unmarshal(t.buf, &obj) != nil {
+			return
+		}
+		if name, ok := obj["operationName"].(string); ok && opName.MatchString(name) {
+			row["operation_name"] = name
+		}
+	case "form":
+		form, err := url.ParseQuery(string(t.buf))
+		if err != nil {
+			return
+		}
+		for k := range form {
+			obj[k] = nil
+		}
+	case "graphql":
+		if m := graphqlName.FindSubmatch(t.buf); m != nil {
+			row["operation_name"] = string(m[1])
+		}
+		return
+	default:
 		return
 	}
 	keys := []string{}
@@ -149,38 +216,27 @@ func (t *tap) metadata(row map[string]any, sampling bool) {
 		}
 	}
 	sort.Strings(keys)
-	row["json_keys"] = keys[:min(len(keys), 64)]
-	if name, ok := obj["operationName"].(string); ok && opName.MatchString(name) {
-		row["operation_name"] = name
+	keys = keys[:min(len(keys), 64)]
+	if t.kind == "json" {
+		row["json_keys"] = keys
 	}
-	var counts [256]int
-	for _, b := range t.buf {
-		counts[b]++
+	if !sampling {
+		return
 	}
-	entropy := 0.0
-	for _, n := range counts {
-		if n > 0 {
-			p := float64(n) / float64(len(t.buf))
-			entropy -= p * math.Log2(p)
-		}
-	}
-	row["body_entropy"] = entropy
-	if sampling {
-		// Evidence limited to types and redacted key structure, even for unknown secrets.
-		sample := map[string]string{}
-		for _, k := range keys {
+	sample := map[string]string{}
+	for _, k := range keys {
+		sample[k] = "[REDACTED]"
+		if !sensitiveKey.MatchString(k) {
 			switch obj[k].(type) {
 			case []any:
 				sample[k] = "[array]"
 			case map[string]any:
 				sample[k] = "[object]"
-			default:
-				sample[k] = "[REDACTED]"
 			}
 		}
-		if b, err := json.Marshal(sample); err == nil && len(b) <= 2048 {
-			row["sample"] = sample
-		}
+	}
+	if b, err := json.Marshal(sample); err == nil && len(b) <= 2048 {
+		row["sample"] = sample
 	}
 }
 
@@ -209,7 +265,12 @@ func (e *edge) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyhttp.
 	if ptr, ok := r.Context().Value(helloKey{}).(*string); ok {
 		fp = *ptr
 	}
-	// net/http does not expose wire order. Keep this independent signal separate from JA4H.
+	// Uninstrumented builds can still record an unordered set. Never
+	// substitute sorted names or a client assertion for the actual order.
+	var ja4h string
+	if source, ok := any(r).(interface{ TuringWallHeaderOrder() []string }); ok {
+		ja4h = ja4hAB(r.Method, r.Header.Get("Accept-Language"), r.ProtoMajor, r.ProtoMinor, source.TuringWallHeaderOrder())
+	}
 	names := []string{}
 	for k := range r.Header {
 		names = append(names, strings.ToLower(k))
@@ -217,7 +278,7 @@ func (e *edge) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyhttp.
 	sort.Strings(names)
 	proof := takeProof(r)
 	path := strings.SplitN(r.URL.Path, "?", 2)[0]
-	row := map[string]any{"host": host, "client_ip": ip, "asn": asn, "country": country, "ja4": fp, "ja4h": "",
+	row := map[string]any{"host": host, "client_ip": ip, "asn": asn, "country": country, "ja4": fp, "ja4h": ja4h,
 		"method": r.Method, "path": path, "path_template": policy.Template(path)}
 	s := applied.Load()
 	id, action := s.match(now, row)
@@ -226,9 +287,18 @@ func (e *edge) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyhttp.
 	ua := r.UserAgent()
 	row["ua"] = ua[:min(len(ua), 100)]
 	row["body_len"] = max(r.ContentLength, 0)
+	sampling := false
+	if s != nil && now < s.Until {
+		for _, v := range s.Samples {
+			if now < v.Expires && v.Host == host && v.JA4 == fp && v.ASN == asn {
+				sampling = true
+				break
+			}
+		}
+	}
 	var body *tap
-	if r.Body != nil && strings.EqualFold(strings.TrimSpace(strings.SplitN(r.Header.Get("Content-Type"), ";", 2)[0]), "application/json") {
-		body = &tap{ReadCloser: r.Body}
+	if kind := bodyKind(r.Header.Get("Content-Type"), sampling); kind != "" && r.Header.Get("Content-Encoding") == "" && r.Body != nil && r.Body != http.NoBody {
+		body = &tap{ReadCloser: r.Body, kind: kind}
 		r.Body = body
 	}
 	rec := caddyhttp.NewResponseRecorder(w, nil, nil)
@@ -256,14 +326,6 @@ func (e *edge) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyhttp.
 		}
 	}
 	if body != nil {
-		sampling := false
-		if s != nil && now < s.Until {
-			for _, v := range s.Samples {
-				if now < v.Expires && v.Host == host && v.JA4 == fp && v.ASN == asn {
-					sampling = true
-				}
-			}
-		}
 		body.metadata(row, sampling)
 	}
 	row["status"] = code

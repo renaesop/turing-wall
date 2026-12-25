@@ -13,23 +13,29 @@ import (
 	"github.com/renaesop/turing-wall/internal/policy"
 )
 
-func (c *Control) analyze(s *logs.Snapshot, p logs.Profile, g logs.Group, m *policy.Mapping) (Event, error) {
+// The live scanner and isolated evaluation share the same evidence,
+// model and replay path. Decisions and persistence belong to the caller.
+func (c *Control) analyze(s TrafficWindow, end int64, p logs.Profile, g logs.Group, m *policy.Mapping) (Event, error) {
 	ev, err := s.Evidence(g.Key)
 	if err != nil {
 		return Event{}, err
 	}
 	summary, routes := summarize(g, ev, p, m)
-	hash := sha256.Sum256([]byte(fmt.Sprint(s.End, tag(g.Key))))
-	e := Event{ID: fmt.Sprintf("%x", hash[:10]), TS: s.End, Group: g, Summary: summary, Paths: ev.Paths, Status: "alert", Reason: "Statistical alert. No reviewer configured."}
+	hash := sha256.Sum256([]byte(fmt.Sprint(end, tag(g.Key))))
+	e := Event{ID: fmt.Sprintf("%x", hash[:10]), TS: end, Group: g, Summary: summary, Paths: ev.Paths, Status: "alert", Reason: "Statistical alert. No reviewer configured."}
 	if c.cfg.ModelURL == "" {
 		return e, nil
 	}
 	if err := c.review(&e, routes); err != nil {
 		e.Reason = "Model review unavailable"
-		return e, audit(c.db, s.End, "model_error", e.ID)
+		e.ModelFailed = true
+		return e, nil
 	}
 	if e.Draft == "" {
 		e.Reason = "Insufficient confidence"
+		if e.Status == "needs_review" {
+			e.Reason = "Uncertain verdict. Inspect the evidence manually."
+		}
 		return e, nil
 	}
 	rule, err := policy.Parse(e.Draft, g.Host, m)
@@ -43,7 +49,7 @@ func (c *Control) analyze(s *logs.Snapshot, p logs.Profile, g logs.Group, m *pol
 		return e, err
 	}
 	e.Replay = &replay
-	if !replay.Passed || !c.ready(p, g.Host, s.End) {
+	if !replay.Passed || !c.ready(p, g.Host, end) {
 		e.Reason = "Insufficient baseline or failed replay"
 		e.Draft = ""
 		return e, nil
@@ -57,7 +63,14 @@ func (c *Control) analyze(s *logs.Snapshot, p logs.Profile, g logs.Group, m *pol
 func (c *Control) Scan(end int64) error {
 	c.scans.Lock()
 	defer c.scans.Unlock()
-	s, err := logs.Open(c.cfg.LogDir, end, false)
+	c.mu.Lock()
+	generation := c.generation
+	held, err := get(c, "hold", false)
+	c.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	s, err := c.storage.Open(end, false)
 	if err != nil {
 		return err
 	}
@@ -100,6 +113,9 @@ func (c *Control) Scan(end int64) error {
 		if err := put(tx, "trends", trends); err != nil {
 			return err
 		}
+		if held || c.generation != generation {
+			samples = nil
+		}
 		return put(tx, "samples", samples)
 	})
 	c.mu.Unlock()
@@ -108,15 +124,32 @@ func (c *Control) Scan(end int64) error {
 	}
 	mapping := policy.NewMapping()
 	for _, g := range selected {
-		event, err := c.analyze(s, p, g, mapping)
+		c.mu.Lock()
+		stopped := held || c.generation != generation
+		c.mu.Unlock()
+		if stopped {
+			break
+		}
+		event, err := c.analyze(s, end, p, g, mapping)
 		if err != nil {
 			return err
+		}
+		if event.ModelFailed {
+			if err := audit(c.db, end, "model_error", event.ID); err != nil {
+				return err
+			}
 		}
 		data, err := json.Marshal(event)
 		if err != nil {
 			return err
 		}
+		c.mu.Lock()
+		if generation != c.generation {
+			c.mu.Unlock()
+			break
+		}
 		result, err := c.db.Exec("INSERT OR IGNORE INTO events VALUES(?,?,?,?)", event.ID, end, string(data), event.Status)
+		c.mu.Unlock()
 		if err != nil {
 			return err
 		}
@@ -126,12 +159,16 @@ func (c *Control) Scan(end int64) error {
 		now := time.Now().Unix()
 		mode := c.mode(p, g.Host, now)
 		if event.Status == "pending" && mode != "review" {
+			event.Status = "observed"
 			op := "shadow"
 			if mode == "autonomous" {
 				op = "challenge"
 			}
 			if err = c.Action(op, event.ID, now, true); err != nil {
 				audit(c.db, now, "skipped", event.ID)
+				event.Reason = "Rule was not applied"
+			} else {
+				event.Reason = "Applied temporary " + op
 			}
 		}
 		if err = c.notify(event); err != nil {

@@ -5,7 +5,7 @@ COPY internal/policy/ internal/policy/
 
 FROM source AS gateway-build
 COPY gateway/ gateway/
-RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -o /caddy ./gateway/cmd/caddy
+RUN CGO_ENABLED=0 go run -mod=readonly ./gateway/cmd/wirebuild /caddy
 
 FROM source AS control-build
 COPY internal/ internal/
