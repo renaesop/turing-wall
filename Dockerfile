@@ -1,25 +1,33 @@
-FROM golang:1.26-bookworm AS build
+FROM golang:1.26-bookworm AS source
 WORKDIR /src
-COPY gateway/go.mod gateway/go.sum ./
-RUN go mod download
-COPY gateway/ .
-RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -o /caddy ./cmd/caddy
+COPY go.mod go.sum ./
+COPY internal/policy/ internal/policy/
 
-FROM debian:bookworm-slim AS edge
-COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
-COPY --from=build /caddy /usr/bin/caddy
+FROM source AS gateway-build
+COPY gateway/ gateway/
+RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -o /caddy ./gateway/cmd/caddy
+
+FROM source AS control-build
+COPY internal/ internal/
+COPY cmd/turing-wall/ cmd/turing-wall/
+RUN CGO_ENABLED=1 go build -mod=readonly -trimpath -o /turing-wall ./cmd/turing-wall
+
+FROM debian:bookworm-slim AS base
+COPY --from=source /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
+ENV LOG_DIR=/logs
+RUN mkdir /logs && chown 10001:10001 /logs
+
+FROM base AS edge
+COPY --from=gateway-build /caddy /usr/bin/caddy
 COPY --chown=10001:10001 gateway/Caddyfile /etc/caddy/Caddyfile
-ENV XDG_DATA_HOME=/data XDG_CONFIG_HOME=/config LOG_DIR=/logs
-RUN mkdir /data /config /logs && chown -R 10001:10001 /data /config /logs
+ENV XDG_DATA_HOME=/data XDG_CONFIG_HOME=/config
+RUN mkdir /data /config && chown 10001:10001 /data /config
 USER 10001:10001
 CMD ["caddy","run","--config","/etc/caddy/Caddyfile"]
 
-FROM python:3.12-slim-bookworm AS control
-COPY --from=ghcr.io/astral-sh/uv:0.13.9 /uv /usr/local/bin/
-WORKDIR /app
-COPY pyproject.toml uv.lock ./
-RUN uv sync --locked --no-dev && mkdir /state /logs && chown 10001:10001 /state /logs
-COPY --chown=10001:10001 turing_wall ./turing_wall
+FROM base AS control
+COPY --from=control-build /turing-wall /usr/bin/turing-wall
+RUN mkdir /state && chown 10001:10001 /state
+ENV STATE_DB=/state/control.sqlite CONTROL_LISTEN=0.0.0.0:8180
 USER 10001:10001
-ENV LOG_DIR=/logs STATE_DB=/state/control.sqlite PYTHONDONTWRITEBYTECODE=1
-CMD [".venv/bin/uvicorn","turing_wall.web:create_app","--factory","--host","0.0.0.0","--port","8180"]
+CMD ["turing-wall"]

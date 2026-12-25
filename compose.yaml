@@ -37,7 +37,7 @@ services:
       - logs:/logs:ro
       - state:/state
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8180/healthz',timeout=3)"]
+      test: ["CMD", "turing-wall", "health"]
       interval: 10s
       timeout: 4s
       retries: 6

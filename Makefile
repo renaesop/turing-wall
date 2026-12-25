@@ -1,24 +1,25 @@
 SHELL := /bin/sh
-.PHONY: init start test smoke gateway
+.PHONY: init start test smoke gateway control compose-check
 
 init:
-	@umask 077; if [ ! -f .env ]; then \
-	  python3 -c 'from pathlib import Path; import secrets; Path(".env").write_text(Path(".env.example").read_text().replace("ADMIN_TOKEN=", "ADMIN_TOKEN="+secrets.token_urlsafe(36)))'; \
-	fi
+	CGO_ENABLED=0 go run -mod=readonly ./cmd/init
 
 start: init
 	docker compose up -d --build --wait
 
 gateway:
-	cd gateway && go build -mod=readonly -o caddy ./cmd/caddy
+	CGO_ENABLED=0 go build -mod=readonly -trimpath -o gateway/caddy ./gateway/cmd/caddy
+
+control:
+	CGO_ENABLED=1 go build -mod=readonly -trimpath -o bin/turing-wall ./cmd/turing-wall
 
 test:
-	uv sync --locked
-	uv run ruff check turing_wall tests
-	uv run ruff format --check turing_wall tests
-	uv run pytest -q
-	cd gateway && go test -mod=readonly ./...
+	CGO_ENABLED=0 go test -mod=readonly ./gateway/... ./cmd/init ./internal/policy
+	CGO_ENABLED=1 go test -mod=readonly ./cmd/turing-wall ./internal/logs ./internal/control
 
 smoke: gateway
 	gateway/caddy validate --config gateway/Caddyfile
-	PYTHONPATH=. uv run python tests/smoke.py gateway/caddy
+	CGO_ENABLED=1 go test -mod=readonly -tags=integration -count=1 -v ./integration -run '^TestTLS$$'
+
+compose-check:
+	CGO_ENABLED=1 go test -mod=readonly -tags=integration -count=1 -v ./integration -run '^TestCompose$$'

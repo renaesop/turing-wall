@@ -1,9 +1,12 @@
 *
-!pyproject.toml
-!uv.lock
-!turing_wall/
-!turing_wall/**
+!go.mod
+!go.sum
+!cmd/
+!cmd/turing-wall/
+!cmd/turing-wall/**
+!internal/
+!internal/**
 !gateway/
 !gateway/**
-**/__pycache__
 gateway/caddy
+**/*_test.go

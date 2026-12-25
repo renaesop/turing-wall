@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} · Turing Wall</title>
+<link rel="stylesheet" href="/static/wall.css">
+<script defer src="/static/htmx.min.js"></script><script defer src="/static/wall.js"></script>
+</head><body>
+<aside>
+<div class="brand"><svg width="34" height="36" viewBox="0 0 34 36" fill="none"><path d="M17 2 31 8v10q0 9-14 16Q3 27 3 18V8Z" stroke="#66e7cc" stroke-width="2.5"/><path d="M10 12h14M17 12v13" stroke="#66e7cc" stroke-width="3.5"/></svg>Turing Wall</div>
+<nav>{{range pages}}<a href="/{{.Slug}}" class="{{if eq $.Page .Slug}}selected{{end}}"><svg viewBox="0 0 24 24"><path d="{{.Icon}}"/></svg>{{.Title}}</a>{{end}}</nav>
+<div class="edge"><span class="led {{if .Good}}online{{end}}"></span> {{if .Good}}Gateway synced{{else}}Gateway offline{{end}}<small>Last scan · {{stamp .Last}} UTC</small></div>
+</aside>
+<main>
+<header><div><span class="eyebrow">TURING WALL &nbsp; / &nbsp; {{upper .Page}}</span><h1>{{.Title}}</h1></div>
+<div class="actions"><span class="tag">{{.Mode}}</span>
+<button class="danger" hx-post="/actions/emergency/all" hx-swap="none" hx-confirm="Clear all temporary rules and return to Shadow?">Emergency stop</button></div></header>
+<div id="alert" role="alert"></div>
+{{if not .Good}}<p class="note">Waiting for gateway confirmation. Temporary rules expire within 90 seconds of the last sync.</p>{{end}}
+{{if eq .Page "overview"}}
+<section class="mode"><div><h2>Protection mode</h2><p>{{if .Ready}}Automatic actions are limited to challenges. Blocking requires approval.{{else}}Collecting a baseline before review can begin.{{end}}</p></div>
+<div class="switch" hx-swap="none">
+<button {{if eq .Mode "shadow"}}class="on" disabled{{end}} hx-confirm="Clear all temporary rules?" hx-post="/actions/mode/shadow">Shadow</button>
+<button {{if eq .Mode "review"}}class="on" disabled{{else if not .Ready}}disabled{{end}} hx-post="/actions/mode/review">Review</button>
+<button {{if eq .Mode "autonomous"}}class="on" disabled{{else if not .Ready}}disabled{{end}} hx-confirm="Automatically challenge requests that match rules validated by replay?" hx-post="/actions/mode/autonomous">Autonomous</button>
+</div></section>
+<div class="stats">
+<section><label>Baseline</label><strong>{{.Days}} <small>/ {{.Total}} days</small></strong><progress max="{{.Total}}" value="{{.Days}}"></progress></section>
+<section><label>Clusters</label><strong>{{.Clusters}}</strong><small>Last 24 hours</small></section>
+<section><label>Challenges and blocks</label><strong>{{.Hits}}</strong><small>Last 24 hours</small></section>
+<section><label>Temporary rules</label><strong>{{len .Rules}}</strong><small>Current rules</small></section></div>
+<section><div class="between"><h2>Activity <small>24 h · UTC</small></h2><div class="legend"><i></i>Clusters <i></i>Challenges and blocks</div></div>
+<div class="chart">{{range .Chart}}
+<div title="{{.Hour}} UTC · {{.Clusters}} clusters · {{.Hits}} actions">
+<b style="height:{{height .Clusters $.Peak}}%"></b><b style="height:{{height .Hits $.Peak}}%"></b><small>{{.Label}}</small></div>{{end}}
+{{if not (or .Clusters .Hits)}}<span>No anomalies or actions in the past day</span>{{end}}
+</div></section>
+<div class="split"><section><div class="between"><h2>Recent events</h2><a href="/triage">View all →</a></div>
+{{range .Recent}}<a class="row" href="/triage?id={{.ID}}"><div>{{.Group.Host}}<small>{{.Reason}}</small></div><time>{{stamp .TS}}</time></a>{{else}}<div class="empty">No events to review</div>{{end}}
+{{if not .Model}}<small>No model configured. Statistical alerts only.</small>{{end}}</section>
+<section><h2>Audit log</h2>{{range .Audit}}<div class="row"><div>{{.Operation}}<small>{{.Target}}</small></div><time>{{stamp .TS}}</time></div>{{else}}<div class="empty">No actions yet</div>{{end}}</section></div>
+{{else if eq .Page "triage"}}
+<div class="triage"><section><h2>Events · {{len .Events}}</h2>
+{{range .Events}}<a class="row {{if and $.Current (eq .ID $.Current.ID)}}focus{{end}}" href="/triage?id={{.ID}}"><div>{{.Group.Host}}<small>{{stamp .TS}} · {{.Group.N}} requests</small></div><em>{{.Status}}</em></a>{{else}}<div class="empty">No events</div>{{end}}</section>
+<section>{{with .Current}}<div class="between"><h2>{{.Group.Host}}</h2><span class="tag">{{.Status}}</span></div>
+<p>{{.Reason}} · AS{{.Group.ASN}} · {{.Group.IPs}} IPs · {{pct .Group.Err}} returned 403 or 404</p>
+<code>{{or .Group.JA4 "No JA4 available"}}</code>
+<div class="split reviews"><div><label>Threat assessment</label><p>{{or .Red "No assessment"}}</p></div><div><label>Operations review</label><p>{{or .Ops "No assessment"}}</p></div></div>
+{{with .Replay}}<h3>Seven-day replay</h3><p>Historical overlap {{rate .FP .History}} ({{.FP}}/{{.History}}) · Cluster coverage {{rate .TP .Cluster}} ({{.TP}}/{{.Cluster}})</p>{{end}}
+{{if .Expression}}<code>{{.Expression}}</code>{{end}}
+<div class="actions" hx-swap="none">{{if $.Approve}}
+<button class="primary" hx-post="/actions/challenge/{{.ID}}">Challenge for 2 h</button>
+<button class="danger" hx-post="/actions/block/{{.ID}}" hx-confirm="Block matching requests for two hours?">Block for 2 h</button>{{end}}
+{{if and .Group.JA4 (or (eq .Status "pending") (eq .Status "alert"))}}<button hx-post="/actions/benign/{{.ID}}" hx-confirm="Trust this fingerprint and ASN for this site?">Mark benign</button>{{end}}</div>
+<h3>Paths by first appearance</h3>{{range .Paths}}<div class="row"><span>{{.Path}}</span><time>{{.N}} requests</time></div>{{end}}
+{{else}}<div class="empty">Select an event to review its evidence</div>{{end}}</section></div>
+{{else if eq .Page "rules"}}
+<section><h2>Temporary rules · {{len .Rules}}</h2>
+{{range .Rules}}<article><div class="between"><h3>{{.Host}} &nbsp; <em>{{.Action}}</em></h3><time data-expires="{{.Expires}}">Expires {{stamp .Expires}} UTC</time></div>
+<code>{{.Expression}}</code><div class="between"><span>{{.Hits}} matches in the past 30 minutes</span><div class="actions" hx-swap="none"><button hx-post="/actions/extend/{{.ID}}">Extend by 2 h</button><button class="danger" hx-post="/actions/revoke/{{.ID}}">Revoke</button></div></div></article>{{else}}<div class="empty">No temporary rules</div>{{end}}</section>
+{{else}}
+<section><h2>Benign fingerprints · {{len .Benign}}</h2><p>Each site, JA4 and ASN combination was approved manually or active on all seven days with a success rate above 95%.</p>
+{{range .Benign}}<div class="row"><div>{{.Host}} · AS{{.ASN}}<small>{{.JA4}} · {{if .Benign}}Manually approved{{else}}{{pct .Success}} successful{{end}}</small></div><button hx-post="/actions/remove/{{tag .Key}}" hx-swap="none">Remove</button></div>{{else}}<div class="empty">No stable fingerprints yet</div>{{end}}</section>
+<section><h2>Top 20 routes per site</h2>
+{{if .Routes}}<div class="table"><table><tr><th>Site</th><th>Path template</th><th>7-day mean QPS</th><th>4xx rate</th></tr>
+{{range .Routes}}<tr><td>{{.Host}}</td><td>{{.Path}}</td><td>{{printf "%.5f" .QPS}}</td><td>{{pct .Errors}}</td></tr>{{end}}</table></div>{{else}}<div class="empty">Waiting for historical data</div>{{end}}</section>
+{{end}}
+</main></body></html>

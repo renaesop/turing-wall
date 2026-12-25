@@ -21,6 +21,7 @@ import (
 	"github.com/caddyserver/caddy/v2/caddyconfig/httpcaddyfile"
 	"github.com/caddyserver/caddy/v2/modules/caddyhttp"
 	"github.com/oschwald/geoip2-golang/v2"
+	"github.com/renaesop/turing-wall/internal/policy"
 )
 
 func init() {
@@ -112,25 +113,6 @@ func (e *edge) writeLogs() {
 	if f != nil {
 		f.Close()
 	}
-}
-
-var digits = regexp.MustCompile("^[0-9]+$")
-var uuid = regexp.MustCompile("(?i)^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$")
-var hash = regexp.MustCompile("(?i)^[a-f0-9]{20,}$")
-
-func normalize(path string) string {
-	parts := strings.Split(path, "/")
-	for i, s := range parts {
-		switch {
-		case digits.MatchString(s) || strings.Contains(s, "@"):
-			parts[i] = ":id"
-		case uuid.MatchString(s):
-			parts[i] = ":uuid"
-		case hash.MatchString(s):
-			parts[i] = ":hash"
-		}
-	}
-	return strings.Join(parts, "/")
 }
 
 // Observe only bytes downstream has actually consumed. Never pre-read or replace a body.
@@ -236,7 +218,7 @@ func (e *edge) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyhttp.
 	proof := takeProof(r)
 	path := strings.SplitN(r.URL.Path, "?", 2)[0]
 	row := map[string]any{"host": host, "client_ip": ip, "asn": asn, "country": country, "ja4": fp, "ja4h": "",
-		"method": r.Method, "path": path, "path_template": normalize(path)}
+		"method": r.Method, "path": path, "path_template": policy.Template(path)}
 	s := applied.Load()
 	id, action := s.match(now, row)
 	row["header_set"] = digest(strings.Join(names, ","))
