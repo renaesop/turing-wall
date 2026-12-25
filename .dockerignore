@@ -1,0 +1,9 @@
+*
+!pyproject.toml
+!uv.lock
+!turing_wall/
+!turing_wall/**
+!gateway/
+!gateway/**
+**/__pycache__
+gateway/caddy

@@ -1,0 +1,47 @@
+services:
+  gateway:
+    build:
+      context: .
+      target: edge
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8090:8090"
+      - "127.0.0.1:8180:8180"
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-http://:8090}
+      UPSTREAM: ${UPSTREAM:-127.0.0.1:9000}
+      SHADOW_DAYS: ${SHADOW_DAYS:-7}
+      ASN_DB: ${ASN_DB:-}
+      COUNTRY_DB: ${COUNTRY_DB:-}
+    volumes:
+      - logs:/logs
+      - certificates:/data
+      - ./data/geoip:/geoip:ro
+  control:
+    build:
+      context: .
+      target: control
+    restart: unless-stopped
+    # Share loopback without exposing Caddy Admin on the bridge or host.
+    network_mode: service:gateway
+    depends_on:
+      gateway:
+        condition: service_started
+        restart: true
+    env_file: .env
+    environment:
+      CADDY_ADMIN: http://127.0.0.1:2019
+      LOG_DIR: /logs
+      STATE_DB: /state/control.sqlite
+    volumes:
+      - logs:/logs:ro
+      - state:/state
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8180/healthz',timeout=3)"]
+      interval: 10s
+      timeout: 4s
+      retries: 6
+volumes:
+  logs:
+  certificates:
+  state:

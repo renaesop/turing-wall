@@ -1,0 +1,30 @@
+{
+	admin {$CADDY_LISTEN:127.0.0.1:2019}
+	order coraza_waf first
+	servers {
+		protocols h1 h2
+	}
+}
+
+{$SITE_ADDRESS:http://:8090} {
+	route {
+		turing_wall
+		coraza_waf {
+			load_owasp_crs
+			directives `
+                Include @coraza.conf-recommended
+                Include @crs-setup.conf.example
+                Include @owasp_crs/*.conf
+                SecRuleEngine On
+                SecAuditEngine Off
+                SecResponseBodyAccess Off
+            `
+		}
+		reverse_proxy {$UPSTREAM:127.0.0.1:9000}
+	}
+}
+
+http://:9000 {
+	bind 127.0.0.1
+	respond "Turing Wall test origin" 200
+}

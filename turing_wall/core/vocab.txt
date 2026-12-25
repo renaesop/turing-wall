@@ -1,0 +1,21 @@
+api v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 rest rpc jsonrpc grpc graphql graphiql swagger swagger-ui docs openapi openapi.json schema spec redoc
+admin administrator console dashboard login logon logout signin signout signup register registration auth authorize authorization oauth oauth2 oidc saml sso
+users user account accounts me self profile profiles password passwords forgot reset verify verification otp mfa token tokens refresh revoke challenge captcha
+session sessions keys key access roles role groups group permissions policy policies security audit status health healthz ping ready readiness live liveness
+metrics prometheus monitor monitoring debug trace version info config configuration settings env .env .git .svn .htaccess .htpasswd .well-known robots.txt
+sitemap.xml favicon.ico index index.php index.html home default public private app apps application server servers client clients backend frontend internal external
+assets static resources resource fonts images img scripts js css styles media files file download downloads upload uploads export import data backup backups
+archive archives db database sql dump test tests testing dev development stage staging prod production old new tmp temp logs log error errors cache storage
+wp-admin wp-login.php wp-content wp-includes wp-json xmlrpc.php wordpress phpmyadmin phpinfo.php admin.php manager actuator heapdump php cgi-bin shell
+bin etc root web web-inf vendor packages node_modules package.json composer.json composer.lock .aws credentials metadata latest instance tags search query
+list get set put post update delete remove add edit create read write view detail details show save submit validate confirm send resend check start stop
+restart run execute sync connect webhook webhooks hooks callback redirect return link links url urls proxy image video audio content page pages article
+articles posts comments messages mail email sms phone mobile addresses address contacts notifications notification reports report analytics statistics stats
+events event stream feed socket ws websocket realtime chat support help about legal privacy terms contact site sites domains domain projects project
+organizations organization team teams members member tenants tenant workspace workspaces cloud services service adminer platform system network cluster nodes
+node hosts host jobs job task tasks worker workers queue cron history activity transactions transaction payment payments orders order product products shop
+store cart checkout pay invoices invoice billing balance wallet transfer transfers customer customers catalog items item price prices categories category
+subscriptions subscription code codes coupon coupons keys secrets secret certificates certificate ssl tls acme-challenge manifest.json xml json html txt
+csv pdf zip tar gz rar yaml yml ini conf bak aspx asp jsp action ajax do app.js main.js bundle.js assets.js logo.png readme.md license
+locales locale en zh en-us zh-cn i18n lang language common shared bootstrap lib libs plugins plugin modules module templates template themes theme
+mobile webapp desktop android ios batch bulk filter sort count totals summary result results validation refresh_token access_token change-password
