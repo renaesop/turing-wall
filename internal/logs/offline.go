@@ -88,6 +88,17 @@ func split(path, expected string) ([]string, []string, []string, error) {
 	return methods, paths, templates, nil
 }
 
+// NormalSplit returns only methods and paths, in original record order.
+// Training and held-out records must never be pooled for warm-up.
+func NormalSplit(root, name string) ([]string, []string, error) {
+	sum, ok := checksums[name]
+	if !ok {
+		return nil, nil, errors.New("unknown normal split")
+	}
+	methods, paths, _, err := split(filepath.Join(root, name), sum)
+	return methods, paths, err
+}
+
 func Benchmark(root, expr string) (map[string]any, error) {
 	var test string
 	var args []any

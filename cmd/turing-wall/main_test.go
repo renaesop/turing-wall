@@ -24,6 +24,23 @@ func TestConfiguration(t *testing.T) {
 	}
 }
 
+func TestTimelineRequiresExplicitInputs(t *testing.T) {
+	t.Chdir(t.TempDir())
+	original := os.Args
+	defer func() { os.Args = original }()
+	t.Setenv("LLM_BASE_URL", "")
+	t.Setenv("LLM_MODEL", "")
+	for _, args := range [][]string{
+		{"--trace", "recording", "--normal", "normal"},
+		{"--trace", "recording", "--normal", "normal", "--site", "site", "--with-model"},
+	} {
+		os.Args = append([]string{"turing-wall", "timeline"}, args...)
+		if err := run(); err == nil || os.IsNotExist(err) {
+			t.Fatal("arguments not checked before reading files")
+		}
+	}
+}
+
 func TestModelRequiresExplicitSelection(t *testing.T) {
 	t.Chdir(t.TempDir())
 	t.Setenv("LLM_BASE_URL", "https://review.example/v1")

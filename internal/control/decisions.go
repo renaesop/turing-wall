@@ -197,6 +197,9 @@ func (c *Control) decide(op, id string, now int64, auto bool, slackUser string) 
 	if slackUser != "" && (op != "challenge" || mode != "review") {
 		return denied
 	}
+	if !e.CanChallenge() || (op == "block" || auto && op == "challenge") && !e.StrongEvidence() {
+		return denied
+	}
 	if op == "benign" || e.Status != "pending" || e.Replay == nil || !e.Replay.Passed || !e.Replay.Qualifies() || now < e.TS || now-e.TS > 2*logs.Window ||
 		(mode == "shadow" && op != "shadow") || auto && op == "challenge" && mode != "autonomous" || g.Host == "" {
 		return denied

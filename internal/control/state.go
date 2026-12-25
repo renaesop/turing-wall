@@ -37,8 +37,10 @@ type Event struct {
 	ModelFailed                                              bool
 	ID, Status, Reason, Summary, Expression, Red, Ops, Draft string
 	TS                                                       int64
+	ReviewMS                                                 int64
 	Group                                                    logs.Group
 	Paths                                                    []logs.PathCount
+	Assessment                                               *Assessment
 	Confidence                                               float64
 	Replay                                                   *logs.Replay
 }

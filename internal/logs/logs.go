@@ -25,12 +25,16 @@ type Key struct {
 }
 type Group struct {
 	Key
-	N, IPs, Volume         int64
-	Normal                 float64
-	Err, Baseline, Score   float64
-	BaseErr                float64 `json:"base_err"`
-	Scan, Spread, Mismatch bool
-	Endpoint               string
+	N, IPs, Volume           int64
+	Normal                   float64
+	Err, Baseline, Score     float64
+	Successful, Proportional bool
+	SiteTotal                int64   `json:"site_total"`
+	SiteNormal               float64 `json:"site_normal"`
+	RouteTotal               int64   `json:"route_total"`
+	BaseErr                  float64 `json:"base_err"`
+	Scan, Spread, Mismatch   bool
+	Endpoint                 string
 }
 type Site struct {
 	Host           string

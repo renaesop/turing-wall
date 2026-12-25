@@ -61,7 +61,9 @@ Both checks pass. **That one historical match still matters.** The rule covers e
 | --- | --- |
 | **Shadow** | Observe while each site builds a baseline. The default is seven consecutive active days. |
 | **Review** | Approve a challenge or block within 20 minutes of the analysis window closing. |
-| **Autonomous** | Opt in to automatic challenges for rules that pass replay. Blocks still require approval. |
+| **Autonomous** | Only very high confidence with at least two anomaly signals can trigger an automatic challenge after replay. Blocks still require approval. |
+
+The [confidence policy](docs/operations.md#confidence-and-review) keeps both reviewer scores visible. High confidence alone permits a manual challenge after replay. A block needs very high confidence and two signals. [Replay a trace alongside normal traffic](docs/offline-evaluation.md#replay-a-mixed-timeline) to measure coverage and delay before enabling a reviewer.
 
 Temporary rules start with a **two-hour lifetime**. The controller retires idle rules after 30 minutes. If the controller goes offline, the gateway stops applying temporary rules within 90 seconds of the last sync. The base OWASP rules stay active.
 

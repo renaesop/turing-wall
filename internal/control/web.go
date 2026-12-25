@@ -128,7 +128,7 @@ func (c *Control) page(slug, id string, now int64) (v view, err error) {
 			v.Current = &v.Events[0]
 		}
 		if e := v.Current; e != nil {
-			v.Approve = e.Status == "pending" && e.Replay != nil && e.Replay.Passed && now >= e.TS && now-e.TS <= 1200 && c.mode(p, e.Group.Host, now) != "shadow"
+			v.Approve = e.CanChallenge() && e.Status == "pending" && e.Replay != nil && e.Replay.Passed && now >= e.TS && now-e.TS <= 1200 && c.mode(p, e.Group.Host, now) != "shadow"
 		}
 		return
 	}

@@ -75,6 +75,28 @@ bin/turing-wall offline --labeled /path/to/labeled.jsonl \
 
 The output groups results by site alias and label. It reports total requests, comparable requests, missing fields, hits and a hit fraction. The denominator excludes rows missing a field required by the expression. With no comparable requests, the rate is `null`. Only labeled benign traffic can provide a false-positive estimate.
 
+## Replay a mixed timeline
+
+Use the recorder JSONL from `prepare-benchmarks` and the four verified normal splits. Select a host alias that occurs in the trace. The alias places normal traffic on the same site as the recorded traffic.
+
+```sh
+bin/turing-wall timeline \
+  --trace "$HOME/tw-recordings/artex/records.jsonl" \
+  --normal "$HOME/tw-benchmarks/waf" --site host_1
+```
+
+The command sorts the trace by event time with stable ties. It projects both streams to timestamp, site, method, query-free path and status. It preserves every recorded site's alias. The normal corpora lack observed arrival times and responses. Each split retains its order and uses uniformly spaced arrivals with an assumed 200 response. Training fills the seven days preceding the first UTC window. Held-out normal traffic spans the trace. This is a simulated workload. Its request rate depends on trace duration.
+
+Ten-minute windows run sequentially in accelerated event time, including the partial windows at both ends. A record at the exclusive cutoff belongs to the next window. Only the prefix available at each cutoff reaches DuckDB. Source labels stay outside the detector and model. No recorded request goes to an HTTP service. A temporary local directory holds the projected prefix until the run finishes.
+
+Each JSONL output row gives one window's exclusive Unix `end`, `trace` and `normal` counts, plus the selected `candidates`. A group's source counts describe membership. When identifiers are missing, normal and recorder rows can share a single group. Never count its entire membership as detected attacks or false blocks. For measured false positives, use normal labels and actual rule hits.
+
+- `band`, `assessment`, `confidence`, `disputed`, `status` and `reason` distinguish scored, observed, failed and manually reviewed cases. See the [decision policy](operations.md#confidence-and-review).
+- `review_ms` measures the parallel assessments together. `analysis_ms` includes evidence extraction and any drafting and rule replay. `ready_ms` also includes snapshot preparation and earlier candidates in the same window.
+- `first_trace_delay_ms`, `trace_p50_ms` and `trace_p95_ms` include the recorded wait to the cutoff plus `ready_ms`. These nearest-rank group estimates exclude live scheduler polling and network transit to the gateway. Filter by review status when reporting model latency. Never average group percentiles to get a request percentile.
+
+By default the command runs locally without model calls. The same explicit `--with-model` settings as `evaluate` apply to **every** window. Each window selects up to `--top` candidates (default five). A long trace can incur many calls. The command never starts the control service, publishes rules or sends webhooks.
+
 ## Evaluate a complete review window
 
 The separate `evaluate` command reads a dedicated directory of gateway JSONL or Parquet snapshots. Supply an exclusive Unix end time and include the preceding seven days if available. The command returns masked evidence and baseline readiness, without opening the live state database, sending alerts or publishing rules.

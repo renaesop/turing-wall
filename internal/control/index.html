@@ -46,13 +46,14 @@
 <p>{{.Reason}} · AS{{.Group.ASN}} · {{.Group.IPs}} IPs · {{pct .Group.Err}} returned 403 or 404</p>
 <code>{{or .Group.JA4 "No JA4 available"}}</code>
 {{if .Group.Endpoint}}<p>Route spike on {{.Group.Endpoint}} · {{.Group.Volume}} requests · {{printf "%.1f" .Group.Normal}} expected</p>{{end}}
-{{if and .Red .Ops}}<p>Combined confidence {{pct .Confidence}}</p>{{end}}
+<p>Confidence {{.Band}}{{if .Disputed}} · disputed{{end}}{{if ne .Band "unrated"}} · {{pct .Confidence}} combined · {{pct .Assessment.Malicious}} malicious · {{pct .Assessment.Benign}} benign</p>
+<small>Lower of the malicious score and one minus the benign score. Signals{{if .Group.Scan}} · error rate{{end}}{{if .Group.Spread}} · path diversity{{end}}{{if .Group.Mismatch}} · fingerprint mismatch{{end}}{{if .Group.Endpoint}} · route spike{{end}}</small>{{else}}</p>{{end}}
 <div class="split reviews"><div><label>Threat assessment</label><p>{{or .Red "No assessment"}}</p></div><div><label>Operations review</label><p>{{or .Ops "No assessment"}}</p></div></div>
 {{with .Replay}}<h3>Seven-day replay</h3><p>Historical overlap {{rate .FP .History}} ({{.FP}}/{{.History}}) · Cluster coverage {{rate .TP .Cluster}} ({{.TP}}/{{.Cluster}})</p>{{end}}
 {{if .Expression}}<code>{{.Expression}}</code>{{end}}
 <div class="actions" hx-swap="none">{{if $.Approve}}
 <button class="primary" hx-post="/actions/challenge/{{.ID}}">Challenge for 2 h</button>
-<button class="danger" hx-post="/actions/block/{{.ID}}" hx-confirm="Block matching requests for two hours?">Block for 2 h</button>{{end}}
+{{if .StrongEvidence}}<button class="danger" hx-post="/actions/block/{{.ID}}" hx-confirm="Block matching requests for two hours?">Block for 2 h</button>{{end}}{{end}}
 {{if and .Group.JA4 (or (eq .Status "pending") (eq .Status "alert") (eq .Status "needs_review"))}}<button hx-post="/actions/benign/{{.ID}}" hx-confirm="Trust this fingerprint and ASN for this site?">Mark benign</button>{{end}}</div>
 <h3>Paths by first appearance</h3>{{range .Paths}}<div class="row"><span>{{.Path}}</span><time>{{.N}} requests</time></div>{{end}}
 {{else}}<div class="empty">Select an event to review its evidence</div>{{end}}</section></div>

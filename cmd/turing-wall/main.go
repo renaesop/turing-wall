@@ -80,19 +80,31 @@ func run() error {
 				return errors.New("unhealthy control plane")
 			}
 			return nil
-		case "evaluate":
-			fs := flag.NewFlagSet("evaluate", flag.ContinueOnError)
-			dir := fs.String("logs", "", "isolated metadata directory")
-			end := fs.Int64("end", 0, "exclusive end of a ten-minute window, in Unix seconds")
+		case "timeline", "evaluate":
+			timeline := os.Args[1] == "timeline"
+			fs := flag.NewFlagSet(os.Args[1], flag.ContinueOnError)
+			var dir, trace, normal, site string
+			var end int64
+			if timeline {
+				fs.StringVar(&trace, "trace", "", "staged HTTP recorder metadata JSONL")
+				fs.StringVar(&normal, "normal", "", "directory with pinned normal splits")
+				fs.StringVar(&site, "site", "", "trace host alias for background traffic")
+			} else {
+				fs.StringVar(&dir, "logs", "", "isolated metadata directory")
+				fs.Int64Var(&end, "end", 0, "exclusive end of a ten-minute window, in Unix seconds")
+			}
 			model := fs.Bool("with-model", false, "send masked candidates to the explicitly selected reviewer")
 			top := fs.Int("top", 5, "maximum number of candidates")
 			if err := fs.Parse(os.Args[2:]); err != nil {
 				return err
 			}
-			if fs.NArg() != 0 || *dir == "" || *end <= 0 {
+			if timeline && (fs.NArg() != 0 || trace == "" || normal == "" || site == "") {
+				return errors.New("use timeline --trace FILE --normal DIR --site ALIAS [--with-model]")
+			}
+			if !timeline && (fs.NArg() != 0 || dir == "" || end <= 0) {
 				return errors.New("use evaluate --logs DIR --end UNIX [--with-model]")
 			}
-			cfg := control.Config{LogDir: *dir, Days: 7, Top: *top, Min: 20}
+			cfg := control.Config{LogDir: dir, Days: 7, Top: *top, Min: 20}
 			if *model {
 				cfg.ModelURL = os.Getenv("LLM_BASE_URL")
 				cfg.Model = os.Getenv("LLM_MODEL")
@@ -101,7 +113,11 @@ func run() error {
 					return errors.New("--with-model requires LLM_BASE_URL and LLM_MODEL in the process environment")
 				}
 			}
-			observations, err := control.Evaluate(cfg, *end)
+			if timeline {
+				enc := json.NewEncoder(os.Stdout)
+				return control.Timeline(cfg, trace, normal, site, func(w control.WindowResult) error { return enc.Encode(w) })
+			}
+			observations, err := control.Evaluate(cfg, end)
 			if err != nil {
 				return err
 			}
@@ -141,7 +157,7 @@ func run() error {
 			output.SetIndent("", "  ")
 			return output.Encode(result)
 		default:
-			return fmt.Errorf("usage: turing-wall [health|offline|evaluate]")
+			return fmt.Errorf("usage: turing-wall [health|offline|evaluate|timeline]")
 		}
 	}
 	cfg, err := config()

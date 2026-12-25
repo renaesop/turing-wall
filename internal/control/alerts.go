@@ -55,6 +55,9 @@ func (c *Control) notify(e Event) error {
 func (c *Control) alertPayload(e Event, link string) any {
 	// Only the aliases, restricted draft and aggregate numbers leave the node.
 	title := fmt.Sprintf("Turing Wall · %s · %d requests", e.Reason, e.Group.N)
+	if e.Band() != "unrated" {
+		title += fmt.Sprintf(" · %s (%.2f)", e.Band(), e.Confidence)
+	}
 	replay := ""
 	if v := e.Replay; v != nil {
 		replay = fmt.Sprintf("History %d/%d · Cluster %d/%d", v.FP, v.History, v.TP, v.Cluster)
@@ -81,7 +84,7 @@ func (c *Control) alertPayload(e Event, link string) any {
 			}
 		}
 		actions := []any{map[string]any{"type": "button", "action_id": "tw_review", "url": link, "text": plain("type", "Review")}}
-		if c.cfg.SlackSecret != "" && e.Status == "pending" && e.Replay != nil && e.Replay.Passed {
+		if c.cfg.SlackSecret != "" && e.CanChallenge() && e.Status == "pending" && e.Replay != nil && e.Replay.Passed {
 			actions = append(actions, map[string]any{"type": "button", "action_id": slackAction, "style": "primary", "value": e.ID, "text": plain("type", "Challenge for 2 h")})
 		}
 		blocks = append(blocks, map[string]any{"type": "actions", "elements": actions})

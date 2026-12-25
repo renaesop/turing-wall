@@ -23,19 +23,60 @@ func (c *Control) analyze(s TrafficWindow, end int64, p logs.Profile, g logs.Gro
 	summary, routes := summarize(g, ev, p, m)
 	hash := sha256.Sum256([]byte(fmt.Sprint(end, tag(g.Key))))
 	e := Event{ID: fmt.Sprintf("%x", hash[:10]), TS: end, Group: g, Summary: summary, Paths: ev.Paths, Status: "alert", Reason: "Statistical alert. No reviewer configured."}
+	// Treat broad growth as observation-only when every dominant spike
+	// tracks its site's growth. Keep concentrated bursts and errors visible.
+	if g.Proportional && g.Successful && g.Volume*2 < g.N && !g.Scan && !g.Spread && !g.Mismatch && c.ready(p, g.Host, end) {
+		e.Status = "observed"
+		e.Reason = fmt.Sprintf("All successful. Route share %.2f%% vs %.2f%% historically during site-wide growth. Observation only.",
+			100*float64(g.RouteTotal)/float64(g.SiteTotal), 100*g.Normal/g.SiteNormal)
+		return e, nil
+	}
 	if c.cfg.ModelURL == "" {
 		return e, nil
 	}
-	if err := c.review(&e, routes); err != nil {
+	started := time.Now()
+	reviewErr := c.review(&e, routes)
+	e.ReviewMS = time.Since(started).Milliseconds()
+	if reviewErr != nil {
 		e.Reason = "Model review unavailable"
 		e.ModelFailed = true
 		return e, nil
 	}
-	if e.Draft == "" {
+	if e.Disputed() {
+		e.Status = "needs_review"
+		e.Reason = "Conflicting assessments. Both reviewers scored their explanation above 0.75."
+		return e, nil
+	}
+	switch e.Band() {
+	case "low", "unrated":
 		e.Reason = "Insufficient confidence"
-		if e.Status == "needs_review" {
-			e.Reason = "Uncertain verdict. Inspect the evidence manually."
+		// Preserve a human escalation for concentrated, unprecedented
+		// bursts without raising the model score or granting authority.
+		if g.Normal == 0 && g.SiteNormal > 0 && float64(g.Volume) > 5*g.SiteNormal && g.Volume*2 >= g.N && c.ready(p, g.Host, end) {
+			e.Status = "needs_review"
+			e.Reason = fmt.Sprintf("Low confidence. A new route received %d requests vs %.1f expected across the site. Inspect manually.", g.Volume, g.SiteNormal)
 		}
+		return e, nil
+	case "medium":
+		e.Status = "needs_review"
+		e.Reason = "Uncertain verdict. Inspect the evidence manually."
+		return e, nil
+	}
+	identity := mask(g.JA4, safeFP) != "" || g.ASN > 0
+	for _, peer := range ev.Peers {
+		identity = identity || mask(peer.JA4H, safeFP) != ""
+	}
+	if !identity {
+		e.Reason = "No fingerprint or ASN to scope a rule"
+		return e, nil
+	}
+	if !c.ready(p, g.Host, end) {
+		e.Reason = "Site baseline unavailable"
+		return e, nil
+	}
+	if err := c.draft(&e, routes); err != nil {
+		e.ModelFailed = true
+		e.Reason = "Rule draft unavailable"
 		return e, nil
 	}
 	rule, err := policy.Parse(e.Draft, g.Host, m)
@@ -49,14 +90,17 @@ func (c *Control) analyze(s TrafficWindow, end int64, p logs.Profile, g logs.Gro
 		return e, err
 	}
 	e.Replay = &replay
-	if !replay.Passed || !c.ready(p, g.Host, end) {
-		e.Reason = "Insufficient baseline or failed replay"
+	if !replay.Passed || !replay.Qualifies() {
+		e.Reason = "Historical replay failed"
 		e.Draft = ""
 		return e, nil
 	}
 	e.Status = "pending"
 	e.Expression = rule.Expression
 	e.Reason = "Passed historical replay"
+	if !e.StrongEvidence() {
+		e.Reason = "Passed replay. Manual challenge only. A block requires very high confidence and two signals."
+	}
 	return e, nil
 }
 
@@ -158,7 +202,7 @@ func (c *Control) Scan(end int64) error {
 		}
 		now := time.Now().Unix()
 		mode := c.mode(p, g.Host, now)
-		if event.Status == "pending" && mode != "review" {
+		if event.Status == "pending" && mode != "review" && (mode != "autonomous" || event.StrongEvidence()) {
 			event.Status = "observed"
 			op := "shadow"
 			if mode == "autonomous" {
@@ -170,6 +214,9 @@ func (c *Control) Scan(end int64) error {
 			} else {
 				event.Reason = "Applied temporary " + op
 			}
+		}
+		if event.Status == "observed" && event.Replay == nil {
+			continue
 		}
 		if err = c.notify(event); err != nil {
 			audit(c.db, now, "webhook_error", event.ID)

@@ -3,6 +3,7 @@ package control
 import (
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/renaesop/turing-wall/internal/logs"
 	"github.com/renaesop/turing-wall/internal/policy"
@@ -11,11 +12,20 @@ import (
 // Observation deliberately excludes internal IDs, raw routes, model prose,
 // restored expressions and any action that could be submitted for approval.
 type Observation struct {
-	Evidence   json.RawMessage `json:"evidence"`
-	Reason     string          `json:"reason"`
-	Baseline   bool            `json:"baseline_ready"`
-	Confidence *float64        `json:"confidence,omitempty"`
-	Replay     *logs.Replay    `json:"replay,omitempty"`
+	key         logs.Key
+	Status      string          `json:"status"`
+	Band        string          `json:"band"`
+	Assessment  *Assessment     `json:"assessment,omitempty"`
+	Disputed    bool            `json:"disputed,omitempty"`
+	ModelFailed bool            `json:"model_failed,omitempty"`
+	ReviewMS    int64           `json:"review_ms,omitempty"`
+	AnalysisMS  int64           `json:"analysis_ms"`
+	ReadyMS     int64           `json:"ready_ms"`
+	Evidence    json.RawMessage `json:"evidence"`
+	Reason      string          `json:"reason"`
+	Baseline    bool            `json:"baseline_ready"`
+	Confidence  *float64        `json:"confidence,omitempty"`
+	Replay      *logs.Replay    `json:"replay,omitempty"`
 }
 
 func Evaluate(cfg Config, end int64) ([]Observation, error) {
@@ -25,6 +35,7 @@ func Evaluate(cfg Config, end int64) ([]Observation, error) {
 	if cfg.ModelURL != "" && cfg.Model == "" {
 		return nil, errors.New("select an explicit model for evaluation")
 	}
+	start := time.Now()
 	s, err := logs.Open(cfg.LogDir, end, false)
 	if err != nil {
 		return nil, err
@@ -50,12 +61,16 @@ func Evaluate(cfg Config, end int64) ([]Observation, error) {
 		if stable[g.Key] {
 			continue
 		}
+		analysis := time.Now()
 		event, err := c.analyze(s, end, p, g, mapping)
 		if err != nil {
 			return nil, err
 		}
-		one := Observation{Evidence: json.RawMessage(event.Summary), Reason: event.Reason, Baseline: c.ready(p, g.Host, end), Replay: event.Replay}
-		if event.Red != "" && event.Ops != "" {
+		one := Observation{
+			key: g.Key, Status: event.Status, Band: event.Band(), Disputed: event.Disputed(), Assessment: event.Assessment, ModelFailed: event.ModelFailed,
+			ReviewMS: event.ReviewMS, AnalysisMS: time.Since(analysis).Milliseconds(), ReadyMS: time.Since(start).Milliseconds(),
+			Evidence: json.RawMessage(event.Summary), Reason: event.Reason, Baseline: c.ready(p, g.Host, end), Replay: event.Replay}
+		if one.Band != "unrated" {
 			one.Confidence = &event.Confidence
 		}
 		out = append(out, one)

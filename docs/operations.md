@@ -32,9 +32,27 @@ The console uses Go templates and bundled [HTMX](../internal/control/static/htmx
 1. **Observe.** The gateway evaluates compiled temporary rules before Coraza and the upstream. It derives client addresses from the TCP peer and fingerprints from the local TLS handshake. It ignores client-supplied fingerprint headers. For HTTP/1.1 and HTTP/2, `ja4h` holds the request and ordered header name components (`JA4H_ab`). It omits both cookie hash components. `header_set` is an independent, order-insensitive signal.
 2. **Record.** A bounded queue writes hourly UTC JSONL files. If the queue fills, the gateway drops telemetry to keep serving traffic. Retention is at least 14 days and increases for longer observation periods. Raw bodies, credentials in Cookie and Authorization headers, and query strings stay out of the default access log. Treat paths, IP addresses, truncated user agents, and JSON key names as sensitive. Review upstream and error logs separately.
 3. **Detect.** Every ten minutes, DuckDB compares each site's 403/404 rate, route entropy, endpoint volume, and fingerprint consistency with the same time of day across the preceding week. A `release: true` flag on imported metadata suppresses that cluster for the current window. The scanner also filters trusted fingerprints. Site profiles list the top 20 routes. [Log ingestion](../internal/logs/logs.go) accepts Unix seconds and ISO 8601 timestamps.
-4. **Review.** Each analysis window assigns aliases to hosts and IPs and masks unfamiliar path segments. An optional model reviews the evidence from two perspectives in parallel. The controller takes the lower of the malicious probability and one minus the benign probability. A result from 0.40 through 0.75 queues the event for human inspection without drafting a rule. Only a result above 0.75 triggers a third call to draft a rule. The model receives aggregate data, including fingerprints, ASNs, and masked routes. Assess the privacy implications before enabling external review. Missing or invalid results produce alerts only.
+4. **Review.** Each analysis window assigns aliases to hosts and IPs and masks unfamiliar path segments. An optional model reviews the evidence from two perspectives in parallel. The controller takes the lower of the malicious probability and one minus the benign probability. The [confidence policy](#confidence-and-review) determines whether a third call may draft a rule. The model receives aggregate data, including fingerprints, ASNs, and masked routes. Assess the privacy implications before enabling external review. Missing or invalid results produce alerts only.
 5. **Replay.** The control plane accepts a restricted subset of the Common Expression Language (CEL) with equality, membership, path `startsWith` and `contains`, and conjunctions. It binds the expression to one site and requires two distinct signals including a fingerprint or a known autonomous system number (ASN). A rule must match **less than 0.01%** of that site's historical requests and **more than 70%** of the current cluster. Both denominators must be nonzero. These ratios estimate overlap and coverage without ground-truth labels.
 6. **Enforce.** A site stays in Shadow until its baseline is ready. The initial mode then defaults to Review, which requires authenticated approval. Autonomous must be explicitly enabled and can only issue challenges automatically. Browser challenges use short-lived proof-of-work cookies and require JavaScript and a secure context. Non-GET requests are never retried automatically. Check compatibility before enabling challenges for machine clients.
+
+### Confidence and review
+
+Read the two explanations alongside their scores. The controller computes `min(malicious, 1 − benign)` before rounding. The scores describe a cluster and have no per-request probability calibration. A missing client address contributes neither a distinct IP nor a fabricated alias.
+
+| Band | Combined score | Maximum action after policy checks |
+| --- | --- | --- |
+| Unrated | Missing or inconsistent scores | Observe or alert |
+| Low | Below 0.40 | Alert. Escalate conflicting evidence for inspection |
+| Medium | 0.40 through 0.75 | Human inspection without a draft |
+| High | Above 0.75 and below 0.90 | Manually approved challenge |
+| Very high | At least 0.90 | Manual challenge. Two or more anomaly signals also permit an automatic challenge in Autonomous or a manually approved block |
+
+Signals are an elevated 403/404 rate, unusual path diversity, a fingerprint mismatch and a route spike. A draft requires a ready site and at least one usable JA4, JA4H or ASN. The restricted CEL policy, history checks, approval deadline and operating mode still apply. Older pending events without both scores cannot be approved. Existing rule leases retain their normal expiry.
+
+When both reviewers score their opposing explanations above 0.75, the event is disputed. A low-scoring burst also goes to human inspection if a route absent from the seven corresponding historical windows carries at least half the group and exceeds five times the expected volume of the entire site. Neither case raises the score or authorizes a rule.
+
+**Site-wide growth.** With a ready baseline, an all-2xx group can stay local as an observation when the only signal is a spike. The site must exceed five times its historical volume for that slot. Each spiking route dominated by the group must average at least one request per historical slot and grow to at most twice its historical share of the site. The largest spike must account for less than half the group. The event records the shares. This skips model review and external notifications. Check local observations for broad changes that resemble normal growth.
 
 ### Gateway build and rule updates
 
@@ -50,6 +68,12 @@ Temporary rules start with a two-hour lifetime. Operators can extend or revoke t
 
 An emergency stop or automatic 5xx rollback clears pending approvals and sampling instructions. It also puts model review and rule updates on hold across restarts. The controller continues refreshing site profiles. Results from reviews already in flight cannot reapply rules. After checking the origin, use **Resume in Shadow** to restart observation. Select Review explicitly when ready.
 
+### Site-specific CRS policy
+
+The base WAF runs independently of model scores. Leave both compatibility options at their defaults unless the site's contract requires them. Split sites with different requirements into separate gateway configurations. Supply trusted operator values only.
+
+The optional Latin-1 setting adjusts the CRS UTF-8 check (920250) for query values on GET without content or transfer headers and for URL-encoded POST with a single matching media type and no conflicting charset. A malformed filename or parameter name, or argument bytes outside printable ASCII and 160–255, keeps the check active. The gateway does not transcode the request. The PUT option changes only the allowed methods. Both options can reduce detection of anomalous requests. Compare normal and anomalous holdouts before changing either setting. Leave protocol and message framing checks enabled.
+
 ## Configuration
 
 Start with [.env.example](../.env.example). Leave the model URL, webhook URL and PagerDuty routing key empty for local-only operation.
@@ -57,6 +81,8 @@ Start with [.env.example](../.env.example). Leave the model URL, webhook URL and
 | Setting | Behavior |
 | --- | --- |
 | `SITE_ADDRESS` | Defaults to `http://:8090`. For JA4, terminate TLS at this gateway and configure a certificate and matching port mapping. |
+| `TW_FORM_CHARSET` | Defaults to `utf-8`. Only use `iso-8859-1` on a site that actually decodes Latin-1 query and form values. |
+| `TW_ALLOW_PUT` | Defaults to `0`. Set to `1` only if the site supports PUT and the origin authorizes it. This extends the CRS method list on the whole site. |
 | `ASN_DB`, `COUNTRY_DB` | Optional MaxMind-compatible databases. Mount files from `data/geoip/` and set container paths under `/geoip/`. Unknown ASNs are zero and unknown countries are empty. |
 | `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY` | Optional OpenAI-compatible chat endpoint with strict JSON Schema support. Include `/v1` in the base URL and set the exact provider model ID. There is no automatic fallback to a different model. The images contain no model weights. |
 | `WEBHOOK_URL`, `WEBHOOK_KIND`, `CONSOLE_URL` | For Slack or Feishu, use `slack` or `feishu` and a webhook URL. Use an HTTPS console URL reachable by operators. Links require authentication. |

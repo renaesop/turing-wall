@@ -14,6 +14,26 @@
 			directives `
                 Include @coraza.conf-recommended
                 Include @crs-setup.conf.example
+                # Per-site capabilities. Keep CRS defaults for unknown values.
+                SecAction "id:10001,phase:1,pass,nolog,setvar:'tx.tw_put={$TW_ALLOW_PUT:0}',setvar:'tx.tw_forms={$TW_FORM_CHARSET:utf-8}'"
+                SecRule TX:TW_PUT "@streq 1" "id:10002,phase:1,pass,nolog,setvar:'tx.plugin_allowed_methods_10002=|PUT|'"
+                # Only legacy query/form values may use Latin-1. Preserve the
+                # UTF-8 check for malformed filenames and parameter names.
+                SecRule TX:TW_FORMS "@streq iso-8859-1" "id:10003,phase:2,pass,nolog,chain"
+                    SecRule REQUEST_METHOD "@streq GET" "chain"
+                    SecRule &REQUEST_HEADERS:Transfer-Encoding "@eq 0" "chain"
+                    SecRule &REQUEST_HEADERS:Content-Type "@eq 0" "chain"
+                    SecRule &REQUEST_HEADERS:Content-Length "@eq 0" "setvar:tx.tw_legacy=1"
+                SecRule TX:TW_FORMS "@streq iso-8859-1" "id:10004,phase:2,pass,nolog,chain"
+                    SecRule REQUEST_METHOD "@streq POST" "chain"
+                    SecRule &REQUEST_HEADERS:Content-Type "@eq 1" "chain"
+                    SecRule REQUEST_HEADERS:Content-Type "@rx (?i)^application/x-www-form-urlencoded(?:;[ ]*charset=iso-8859-1)?$" "setvar:tx.tw_legacy=1"
+                SecRule TX:TW_LEGACY "@eq 1" "id:10005,phase:2,pass,nolog,chain"
+                    SecRule REQUEST_FILENAME|ARGS_NAMES "@validateUtf8Encoding" "setvar:tx.tw_invalid=1"
+                SecRule TX:TW_LEGACY "@eq 1" "id:10006,phase:2,pass,nolog,chain"
+                    SecRule ARGS "@validateByteRange 32-126,160-255" "setvar:tx.tw_invalid=1"
+                SecRule TX:TW_LEGACY "@eq 1" "id:10007,phase:2,pass,nolog,chain"
+                    SecRule &TX:TW_INVALID "@eq 0" "setvar:tx.crs_validate_utf8_encoding=0"
                 Include @owasp_crs/*.conf
                 SecRuleEngine On
                 SecAuditEngine Off

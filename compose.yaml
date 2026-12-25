@@ -10,6 +10,8 @@ services:
     environment:
       SITE_ADDRESS: ${SITE_ADDRESS:-http://:8090}
       UPSTREAM: ${UPSTREAM:-127.0.0.1:9000}
+      TW_FORM_CHARSET: ${TW_FORM_CHARSET:-utf-8}
+      TW_ALLOW_PUT: ${TW_ALLOW_PUT:-0}
       SHADOW_DAYS: ${SHADOW_DAYS:-7}
       ASN_DB: ${ASN_DB:-}
       COUNTRY_DB: ${COUNTRY_DB:-}
