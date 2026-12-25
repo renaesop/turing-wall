@@ -15,16 +15,21 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/renaesop/turing-wall/internal/benchdata"
 	"github.com/renaesop/turing-wall/internal/policy"
 )
 
-// msudol/Web-Application-Attack-Datasets, OriginalDataSets at 424c6e1.
-var checksums = map[string]string{
-	"normalTrafficTraining.txt": "d51de812d9201ef2b173b6ae3e3e740c309047ac85545c06c51d6fb1ddbc1e63",
-	"normalTrafficTest.txt":     "f05dfc312d5d14fd1ed8371de27a9e4deab3dc09265f5d7f9df2643df8385089",
-	"xml_train.txt":             "b4e85e85a315eb522f5175e11ed0d35d0e0aab5cd41c4618102b624772692a86",
-	"xml_test.txt":              "f1b79ffbe51b271a55545fb4caf1f4edd97e3514a835ade64f875245a9bb4116",
-}
+var checksums = func() map[string]string {
+	sums := make(map[string]string)
+	for _, f := range benchdata.Files() {
+		name := filepath.Base(f.Path)
+		if name != "anomalousTrafficTest.txt" {
+			sums[name] = f.SHA256
+		}
+	}
+	return sums
+}()
+
 var requestLine = regexp.MustCompile(`^(GET|POST|PUT) (.+) HTTP/1\.[01]$`)
 
 func pathOnly(raw string) string {

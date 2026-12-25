@@ -8,6 +8,12 @@ logs/
 *.sqlite*
 *.log
 *.jsonl
+normalTrafficTraining.txt
+normalTrafficTest.txt
+anomalousTrafficTest.txt
+xml_train.txt
+xml_test.txt
+benchmark-manifest.json
 *.parquet
 *.pcap*
 *.mmdb

@@ -14,7 +14,7 @@ control:
 	CGO_ENABLED=1 go build -mod=readonly -trimpath -o bin/turing-wall ./cmd/turing-wall
 
 test:
-	CGO_ENABLED=0 go test -mod=readonly ./gateway/... ./cmd/init ./internal/policy
+	CGO_ENABLED=0 go test -mod=readonly ./gateway/... ./cmd/init ./cmd/prepare-benchmarks ./internal/policy
 	CGO_ENABLED=1 go test -mod=readonly ./cmd/turing-wall ./internal/logs ./internal/control
 
 smoke: gateway

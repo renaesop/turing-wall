@@ -13,6 +13,40 @@ bin/turing-wall offline --normal /path/to/benchmarks \
 bin/turing-wall offline --zeek /path/to/http.log --limit-bytes 2400000
 ```
 
+## Prepare complete datasets
+
+Use the [Go preparation tool](../cmd/prepare-benchmarks/) to stage a new private directory. Choose a location outside the repository and the gateway log directory. The parent directory must exist.
+
+```sh
+CGO_ENABLED=0 go run -mod=readonly ./cmd/prepare-benchmarks \
+  -out "$HOME/tw-benchmarks" -fetch-waf
+```
+
+`-fetch-waf` downloads the five original HTTP files from the [pinned benchmark mirror](https://github.com/msudol/Web-Application-Attack-Datasets/tree/424c6e1c1951570473d9d6c0227eaaac6fdd6d02/OriginalDataSets). Use `-waf-dir /path/to/local-copy` instead for a fully offline run with a flat directory or a checkout of the mirror. Both modes check file sizes and SHA-256 digests, then preserve the original bytes in `waf/`. Treat the files as untrusted data. Never send these requests to a server.
+
+| Source | Split | Records |
+| --- | --- | ---: |
+| HTTP CSIC 2010 | Normal training | 36,000 |
+| HTTP CSIC 2010 | Normal test | 36,000 |
+| HTTP CSIC 2010 | Anomalous test | 25,065 |
+| ECML/PKDD 2007 | Training | 24,504 |
+| ECML/PKDD 2007 | Test, all classes | 25,612 |
+
+For the [licensed ARTEX dataset](https://huggingface.co/datasets/r3nzsec/air-ds-2026-001-artex-mizan-chain/tree/6193e56b7fd294bab218f93a7854e87d08b048c4), obtain the HTTP recorder export and a single Zeek observation point through your own authorized access. Provide one or both local JSONL inputs. No Hugging Face or model credential is required by the tool.
+
+```sh
+CGO_ENABLED=0 go run -mod=readonly ./cmd/prepare-benchmarks \
+  -out "$HOME/tw-recordings" \
+  -artex "/path/to/Artex Logs/HTTP Traffic/traffic_exchanges.jsonl" \
+  -zeek "/path/to/web01/http.log"
+```
+
+The recorder and sensor write separate `artex/records.jsonl` and `zeek/records.jsonl` files. The tool retains timestamps, methods, status codes, host aliases, masked paths and available client aliases. It discards queries, headers and bodies. It omits unknown fingerprints and labels. A recorder entry establishes provenance only. Never add the two sources together to estimate traffic volume.
+
+Check `benchmark-manifest.json` for input digests, totals, emitted counts and skipped rows by reason. The tool recognizes the published v1.1.0 recorder export by its SHA-256 digest. A different digest is recorded as a generic ARTEX input. An existing destination is left untouched.
+
+Pass the staged `waf/` directory to `offline --normal` for the normal-only projection below. Use `evaluate --logs` with one staged JSONL directory at a time for a ten-minute window. Raw benchmark files retain their original labels and splits for separate WAF scoring.
+
 ## Normal traffic
 
 For the [pinned benchmark mirror](https://github.com/msudol/Web-Application-Attack-Datasets/tree/424c6e1c1951570473d9d6c0227eaaac6fdd6d02/OriginalDataSets), place all four files in one directory. The evaluator verifies SHA-256 checksums and extracts only the methods and paths of normal requests. Use training data for tuning and report test results separately. The example projects the rule onto known fields and omits the unavailable ASN.
