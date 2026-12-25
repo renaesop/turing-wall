@@ -36,3 +36,19 @@ jobs:
         run: make test
       - name: Exercise TLS proxy and hot rules
         run: make smoke
+
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and boot both services
+        run: |
+          make init
+          docker compose up -d --build --wait --wait-timeout 90
+      - name: Check local origin, authenticated console and gateway sync
+        run: python3 tests/compose_check.py
+      - if: always()
+        run: docker compose down
