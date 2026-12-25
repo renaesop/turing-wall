@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1200" height="324" viewBox="0 0 1200 324" role="img" aria-labelledby="title desc">
+  <title id="title">Turing Wall</title>
+  <desc id="desc">A self-hosted web application firewall. Replay a week of traffic before you block.</desc>
+  <defs>
+    <linearGradient id="night" x2="1" y2=".28">
+      <stop stop-color="#0e2034"/><stop offset="1" stop-color="#081528"/>
+    </linearGradient>
+    <radialGradient id="aura">
+      <stop stop-color="#009e94" stop-opacity=".38"/><stop offset="1" stop-color="#076575" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="76" height="30" patternUnits="userSpaceOnUse">
+      <path d="M0 0 76 30M0 30 76 0" fill="none" stroke="#59cdd3" stroke-opacity=".12"/>
+      <circle cx="38" cy="15" r="1.35" fill="#75d9dc" opacity=".32"/>
+    </pattern>
+    <linearGradient id="fade">
+      <stop stop-color="white" stop-opacity="0"/><stop offset=".4" stop-color="white"/>
+    </linearGradient>
+    <mask id="mesh"><rect x="498" width="702" height="324" fill="url(#fade)"/></mask>
+    <linearGradient id="brick" x1="0" y1="1" x2=".9" y2="0">
+      <stop stop-color="#0e6371"/><stop offset="1" stop-color="#22c29f"/>
+    </linearGradient>
+    <linearGradient id="top" x2=".7" y2="1">
+      <stop stop-color="#2dd7b2"/><stop offset="1" stop-color="#a2ffda"/>
+    </linearGradient>
+    <linearGradient id="side" x2=".2" y2="1">
+      <stop stop-color="#25ac9e"/><stop offset="1" stop-color="#075264"/>
+    </linearGradient>
+    <g id="cell" stroke-linejoin="round" stroke-width="1.1">
+      <path d="M0 0-34-27H38L72 0Z" fill="url(#top)" stroke="#92ffe0"/>
+      <path d="M0 0-34-27V11L0 38Z" fill="url(#side)" stroke="#47c4ad"/>
+      <rect width="72" height="38" rx="1" fill="url(#brick)" stroke="#6cefd0"/>
+      <path d="M2 2H70" stroke="#b5ffe6" stroke-opacity=".45"/>
+    </g>
+    <g id="end" stroke-linejoin="round" stroke-width="1.1">
+      <path d="M0 0-34-27H0L34 0Z" fill="url(#top)" stroke="#92ffe0"/>
+      <path d="M0 0-34-27V11L0 38Z" fill="url(#side)" stroke="#47c4ad"/>
+      <rect width="34" height="38" rx="1" fill="url(#brick)" stroke="#6cefd0"/>
+    </g>
+    <g id="row">
+      <use xlink:href="#cell" x="152"/><use xlink:href="#cell" x="76"/><use xlink:href="#cell"/>
+    </g>
+    <g id="offset">
+      <use xlink:href="#end" x="190"/><use xlink:href="#cell" x="114"/>
+      <use xlink:href="#cell" x="38"/><use xlink:href="#end"/>
+    </g>
+    <g id="packet">
+      <circle r="15" fill="currentColor" opacity=".09"/><circle r="8" fill="currentColor" opacity=".23"/>
+      <rect x="-5" y="-5" width="10" height="10" rx="2" fill="currentColor" transform="rotate(22)"/>
+    </g>
+    <clipPath id="frame"><rect width="1200" height="324" rx="18"/></clipPath>
+  </defs>
+  <g clip-path="url(#frame)">
+    <rect width="1200" height="324" fill="url(#night)"/>
+    <ellipse cx="915" cy="175" rx="382" ry="292" fill="url(#aura)"/>
+    <rect width="1200" height="324" fill="url(#grid)" mask="url(#mesh)"/>
+    <g fill="none" stroke="#5aeace" stroke-width="2" stroke-linejoin="round">
+      <path d="m973 63 107 43 61-24 92 36M962 98l237 94M950 147l247 98" opacity=".8"/>
+      <path d="M934 186l244 97M948 42l117 46 99-39 64 25" stroke-dasharray="4 8" opacity=".55"/>
+      <path d="m594 119 86 34 46-18 144 57M708 50l152 60M660 207l207 82" opacity=".65"/>
+      <path d="m641 156 180 71M665 64l187 74" stroke-dasharray="5 8" opacity=".42"/>
+      <path d="m583 181 70 28 64-25 120 47" stroke="#ff996e"/>
+    </g>
+    <g color="#74ffe0">
+      <use xlink:href="#packet" x="648" y="140"/><use xlink:href="#packet" x="747" y="143"/>
+      <use xlink:href="#packet" x="730" y="235"/><use xlink:href="#packet" x="753" y="68"/>
+      <use xlink:href="#packet" x="1080" y="106"/><use xlink:href="#packet" x="1155" y="175"/>
+      <use xlink:href="#packet" x="1102" y="207"/>
+    </g>
+    <path d="m793 296 232-95 77 30-232 92Z" fill="#02152a" opacity=".55"/>
+    <g transform="matrix(1 -.375 0 1 817 128)">
+      <use xlink:href="#offset" y="129" opacity=".65"/>
+      <use xlink:href="#row" y="86" opacity=".8"/>
+      <use xlink:href="#offset" y="43" opacity=".92"/>
+      <use xlink:href="#row"/>
+    </g>
+    <g color="#ff9460">
+      <use xlink:href="#packet" x="683" y="197"/>
+      <use xlink:href="#packet" x="779" y="208"/>
+      <circle cx="779" cy="208" r="18" fill="none" stroke="currentColor" opacity=".65"/>
+    </g>
+    <g font-family="Arial, Helvetica, sans-serif">
+      <g transform="translate(65 57)" stroke="#64ebc8" fill="none">
+        <path d="M17 2 31 8v10q0 9-14 16Q3 27 3 18V8Z" stroke-width="2.5"/>
+        <path d="M10 12h14M17 12v13" stroke-width="3.5"/>
+      </g>
+      <text x="116" y="81" font-size="17" font-weight="700" fill="#75e5ce" letter-spacing="2.6">SELF-HOSTED WEB APPLICATION FIREWALL</text>
+      <text x="61" y="186" font-size="94" font-weight="700" letter-spacing="-4" fill="#f7fbff">Turing <tspan fill="#60e9c7">Wall</tspan></text>
+      <text x="67" y="245" font-size="27" fill="#d2e3ed">Replay a week of traffic before you block.</text>
+    </g>
+  </g>
+</svg>
