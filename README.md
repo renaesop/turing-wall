@@ -43,7 +43,7 @@ A fresh install starts in **Shadow**. Expect an empty event list at first. Witho
 
 ## Inside a decision
 
-Twelve IPs share one TLS fingerprint. In ten minutes they send 80 requests to a shop, mostly to two API routes. Would a rule covering those API calls also catch a partner's integration?
+Twelve IPs share one TLS fingerprint. In two minutes they send 80 requests to a shop, mostly to two API routes. Would a rule covering those API calls also catch a partner's integration?
 
 ![Event review in the Turing Wall console showing a pending rule, its seven-day replay, and the challenge, block and mark benign controls](docs/assets/event-review.png)
 
@@ -64,7 +64,7 @@ Both checks pass. **That one historical match still matters.** The rule covers e
 | **Review** | Approve a challenge or block within 20 minutes of the analysis window closing. |
 | **Autonomous** | Only very high confidence with at least two anomaly signals can trigger an automatic challenge after replay. Blocks still require approval. |
 
-The [confidence policy](docs/operations.md#confidence-and-review) keeps both reviewer scores visible. High confidence alone permits a manual challenge after replay. A block needs very high confidence and two signals. [Replay a trace alongside normal traffic](docs/offline-evaluation.md#replay-a-mixed-timeline) to measure coverage and delay before enabling a reviewer.
+The [confidence policy](docs/operations.md#confidence-and-review) shows how the two reviewers scored a group. When they split on the alert threshold, a blind third review can raise an alert for human inspection only. Agreement at high confidence permits a manual challenge after replay. A block needs very high confidence and two signals. [Replay a trace alongside normal traffic](docs/offline-evaluation.md#replay-a-mixed-timeline) to measure coverage and delay before enabling a reviewer.
 
 Temporary rules start with a **two-hour lifetime**. The controller retires idle rules after 30 minutes. If the controller goes offline, the gateway stops applying temporary rules within 90 seconds of the last sync. The base OWASP rules stay active.
 

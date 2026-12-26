@@ -23,7 +23,7 @@ func TestEventTimeReplay(t *testing.T) {
 	}
 	rows[1].normal = true
 	var saved []WindowResult
-	cfg := Config{Days: 7, Min: 5, Top: 5}
+	cfg := Config{Days: 7, Min: 5, Top: 5, WindowSeconds: 600}
 	must(t, replayWindows(cfg, rows, 600, func(w WindowResult) error { saved = append(saved, w); return nil }))
 	if len(saved) != 2 || saved[0].End != 1200 || saved[1].End != 1800 || saved[0].Counts != (Counts{4, 1}) || saved[1].Counts != (Counts{5, 0}) {
 		t.Fatal(saved)

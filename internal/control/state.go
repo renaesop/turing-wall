@@ -42,6 +42,8 @@ type Event struct {
 	Group                                                    logs.Group
 	Paths                                                    []logs.PathCount
 	Assessment                                               *Assessment
+	Arbitration                                              *float64
+	ArbiterReason                                            string
 	Confidence                                               float64
 	Replay                                                   *logs.Replay
 }

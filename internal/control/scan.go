@@ -39,12 +39,16 @@ func (c *Control) analyze(s TrafficWindow, end int64, p logs.Profile, g logs.Gro
 	e.ReviewMS = time.Since(started).Milliseconds()
 	if reviewErr != nil {
 		e.Reason = "Model review unavailable"
+		if e.Assessment != nil {
+			e.Status = "needs_review"
+			e.Reason = "Split assessments. Independent review unavailable. Inspect manually."
+		}
 		e.ModelFailed = true
 		return e, nil
 	}
-	if e.Disputed() {
+	if e.Arbitration != nil {
 		e.Status = "needs_review"
-		e.Reason = "Conflicting assessments. Both reviewers scored their explanation above 0.75."
+		e.Reason = "Conflicting assessments. Median of threat, inverse benign and independent review. Manual inspection only."
 		return e, nil
 	}
 	switch e.Band() {

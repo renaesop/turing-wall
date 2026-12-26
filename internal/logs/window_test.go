@@ -32,7 +32,7 @@ func TestComparableWindows(t *testing.T) {
 		groups, err := s.Groups(1, nil)
 		s.Close()
 		want := int64(6)
-		if seconds == 120 {
+		if seconds == 120 || seconds == 0 {
 			want = 5
 		} else if seconds == 60 {
 			want = 1
@@ -44,6 +44,52 @@ func TestComparableWindows(t *testing.T) {
 	for _, bad := range []int64{-1, 1, 121, 610} {
 		if _, err := OpenWindow(dir, end, false, bad); err == nil {
 			t.Fatal("accepted", bad)
+		}
+	}
+}
+
+func TestPartitionHistoryAndIdentity(t *testing.T) {
+	const start = 10 * Day
+	var rows strings.Builder
+	add := func(ts int, method, path, fp string, status int) {
+		fmt.Fprintf(&rows, `{"host":"site","ts":%d,"path":%q,"method":%q,"ja4":%q,"status":%d}`+"\n", ts, path, method, fp, status)
+	}
+	for d := 1; d <= 3; d++ {
+		add(start-d*Day+3, "GET", "/regular", "", 200)
+		add(start-d*Day+3, "POST", "/resource/1", "", 200)
+	}
+	add(start-1, "POST", "/resource/42", "", 200)
+	for _, fp := range []string{"", "id"} {
+		for i := range 6 {
+			add(start+i, "POST", fmt.Sprintf("/resource/%d", i), fp, 404)
+		}
+		add(start+6, "GET", "/regular", fp, 200)
+		add(start+6, "GET", "/new", fp, 200)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "rows.jsonl"), []byte(rows.String()), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := OpenWindow(dir, start+120, false, 120)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	gs, err := s.Groups(5, nil)
+	if err != nil || len(gs) != 2 {
+		t.Fatal(gs, err)
+	}
+	for _, g := range gs {
+		ev, err := s.Evidence(g.Key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if g.JA4 != "" {
+			if g.Scope != "" || g.N != 8 || len(ev.Paths) != 3 {
+				t.Fatal(g, ev)
+			}
+		} else if g.Scope == "" || g.Scope == Established || g.N != 6 || g.HistoryCount != 4 || g.RecentCount != 1 || g.DaysSeen != 3 || g.DailyPeak != 1 || g.Active != 6 || g.Peak != 1 || len(ev.Paths) != 1 || ev.Statuses[404] != 6 {
+			t.Fatal(g, ev)
 		}
 	}
 }

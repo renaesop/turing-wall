@@ -9,11 +9,29 @@ type Assessment struct {
 
 func (a Assessment) score() float64 { return min(a.Malicious, 1-a.Benign) }
 
+func (a Assessment) split() bool {
+	return (a.Malicious > .75) != (1-a.Benign > .75)
+}
+
+// A blind third read breaks a split on the alert threshold. Take the median
+// in threat space so one extreme opinion cannot decide the alert.
+func (e Event) reviewScore() float64 {
+	a := e.Assessment
+	if e.Arbitration == nil {
+		return a.score()
+	}
+	t, b, c := a.Malicious, 1-a.Benign, *e.Arbitration
+	if !a.split() || !(c >= 0 && c <= 1) {
+		return -1
+	}
+	return max(min(t, b), min(max(t, b), c))
+}
+
 // Band also guards approvals of events read from older databases.
 func (e Event) Band() string {
 	a := e.Assessment
 	switch {
-	case a == nil || !(a.Malicious >= 0 && a.Malicious <= 1 && a.Benign >= 0 && a.Benign <= 1) || e.Confidence != a.score():
+	case a == nil || !(a.Malicious >= 0 && a.Malicious <= 1 && a.Benign >= 0 && a.Benign <= 1) || e.Confidence < 0 || e.Confidence != e.reviewScore():
 		return "unrated"
 	case e.Confidence < .4:
 		return "low"
@@ -32,7 +50,7 @@ func (e Event) Disputed() bool {
 }
 
 func (e Event) CanChallenge() bool {
-	return e.Band() == "high" || e.Band() == "very_high"
+	return e.Arbitration == nil && (e.Band() == "high" || e.Band() == "very_high")
 }
 
 // Require corroboration for automatic challenges and operator blocks.
@@ -45,5 +63,5 @@ func (e Event) StrongEvidence() bool {
 			count++
 		}
 	}
-	return e.Band() == "very_high" && count >= 2
+	return e.Arbitration == nil && e.Band() == "very_high" && count >= 2
 }

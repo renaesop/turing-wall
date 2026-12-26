@@ -19,11 +19,11 @@ func TestZeek(t *testing.T) {
 	if err := os.WriteFile(path, []byte(b.String()), 0600); err != nil {
 		t.Fatal(err)
 	}
-	res, err := Zeek(path)
+	res, err := ZeekWindow(path, 0, 600)
 	if err != nil {
 		t.Fatal(err)
 	}
-	short, err := ZeekWindow(path, 0, 120)
+	short, err := Zeek(path)
 	if err != nil {
 		t.Fatal(err)
 	}

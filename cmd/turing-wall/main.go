@@ -62,7 +62,7 @@ func config() (control.Config, error) {
 	if c.Min, err = strconv.Atoi(env("MIN_REQUESTS", "20")); err != nil {
 		return c, err
 	}
-	if c.WindowSeconds, err = strconv.ParseInt(env("ANALYSIS_WINDOW_SECONDS", "600"), 10, 64); err != nil || c.WindowSeconds <= 0 {
+	if c.WindowSeconds, err = strconv.ParseInt(env("ANALYSIS_WINDOW_SECONDS", strconv.Itoa(logs.Window)), 10, 64); err != nil || c.WindowSeconds <= 0 {
 		return c, errors.New("invalid ANALYSIS_WINDOW_SECONDS")
 	}
 	if _, err = logs.WindowWidth(c.WindowSeconds); err != nil {

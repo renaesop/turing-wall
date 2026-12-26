@@ -3,6 +3,7 @@ package control
 import (
 	"bufio"
 	"cmp"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/renaesop/turing-wall/internal/logs"
+	"github.com/renaesop/turing-wall/internal/policy"
 )
 
 // Project onto the common fields of HTTP traces and normal splits. In
@@ -24,6 +26,16 @@ type requestMeta struct {
 	Path   string  `json:"path"`
 	Status int     `json:"status"`
 	normal bool
+}
+
+// Match the DuckDB partition, including busy routes that missed the shortlist.
+func (r requestMeta) reviewKey(scopes map[logs.Key]string) logs.Key {
+	k := logs.Key{Host: r.Host}
+	if len(scopes) > 0 {
+		k.Scope = fmt.Sprintf("%x", sha256.Sum256([]byte(r.Method+" "+policy.Template(r.Path))))
+		k.Scope = scopes[k]
+	}
+	return k
 }
 
 type Counts struct {
@@ -154,8 +166,7 @@ func replayWindows(cfg Config, rows []requestMeta, start int64, emit func(Window
 	enc := json.NewEncoder(buf)
 	for end := start + width; len(rows) > 0; end += width {
 		w := WindowResult{End: end, WindowSeconds: width, Candidates: []Candidate{}}
-		counts := map[string]Counts{}
-		times := map[string][]float64{}
+		var current []requestMeta
 		// Materialize only the prefix available at this exclusive cutoff.
 		for len(rows) > 0 && rows[0].TS < float64(end) {
 			r := rows[0]
@@ -167,12 +178,7 @@ func replayWindows(cfg Config, rows []requestMeta, start int64, emit func(Window
 				continue
 			}
 			w.Counts.add(r)
-			n := counts[r.Host]
-			if !r.normal {
-				times[r.Host] = append(times[r.Host], r.TS)
-			}
-			n.add(r)
-			counts[r.Host] = n
+			current = append(current, r)
 		}
 		if err := buf.Flush(); err != nil {
 			return err
@@ -182,15 +188,27 @@ func replayWindows(cfg Config, rows []requestMeta, start int64, emit func(Window
 			if err != nil {
 				return err
 			}
+			// Attribute the source only after every review in the window.
+			counts := map[logs.Key]Counts{}
+			times := map[logs.Key][]float64{}
+			if len(observations) > 0 {
+				for _, r := range current {
+					k := r.reviewKey(observations[0].scopes)
+					n := counts[k]
+					n.add(r)
+					counts[k] = n
+					if !r.normal {
+						times[k] = append(times[k], r.TS)
+					}
+				}
+			}
 			for _, o := range observations {
-				// Attribute only after review. The projected grouping key is
-				// (host, empty JA4, zero ASN) for both input streams.
-				x := Candidate{Observation: o, Counts: counts[o.key.Host]}
+				x := Candidate{Observation: o, Counts: counts[o.key]}
 				if x.Trace > 0 {
 					// The earliest trace record has the longest wait.
 					// Use nearest-rank quantiles on descending arrival times.
 					delay := func(index int) *int64 {
-						value := int64(math.Round((float64(end)-times[o.key.Host][index])*1000)) + o.ReadyMS
+						value := int64(math.Round((float64(end)-times[o.key][index])*1000)) + o.ReadyMS
 						return &value
 					}
 					x.FirstTraceDelayMS = delay(0)

@@ -15,27 +15,36 @@ import (
 
 const (
 	Day           = 86400
-	Window        = 600
+	Window        = 120
 	ReviewHorizon = 1200 // Freshness and approval lifetime are independent of scan cadence.
 )
 
 type Key struct {
-	Host string `json:"host"`
-	JA4  string `json:"ja4"`
-	ASN  int64  `json:"asn"`
+	Host  string `json:"host"`
+	JA4   string `json:"ja4"`
+	ASN   int64  `json:"asn"`
+	Scope string `json:"scope,omitempty"`
 }
 type Group struct {
 	Key
-	N, IPs, Volume           int64
-	Normal                   float64
-	Err, Baseline, Score     float64
-	Successful, Proportional bool
-	SiteTotal                int64   `json:"site_total"`
-	SiteNormal               float64 `json:"site_normal"`
-	RouteTotal               int64   `json:"route_total"`
-	BaseErr                  float64 `json:"base_err"`
-	Scan, Spread, Mismatch   bool
-	Endpoint                 string
+	N, IPs, Volume                                   int64
+	Peak, Active, Span, DistinctRoutes, ClientErrors int64
+	WindowSeconds                                    int64  `json:"window_seconds"`
+	DominantMethod                                   string `json:"dominant_method"`
+	MethodCount                                      int64  `json:"method_count"`
+	HistoryCount                                     int64  `json:"history_count"`
+	RecentCount                                      int64  `json:"recent_count"`
+	DaysSeen                                         int64  `json:"days_seen"`
+	DailyPeak                                        int64  `json:"daily_peak"`
+	Normal                                           float64
+	Err, Baseline, Score                             float64
+	Successful, Proportional                         bool
+	SiteTotal                                        int64   `json:"site_total"`
+	SiteNormal                                       float64 `json:"site_normal"`
+	RouteTotal                                       int64   `json:"route_total"`
+	BaseErr                                          float64 `json:"base_err"`
+	Scan, Spread, Mismatch                           bool
+	Endpoint                                         string
 }
 type Site struct {
 	Host           string
@@ -218,6 +227,7 @@ func OpenWindow(dir string, end int64, recent bool, seconds int64) (snap *Snapsh
 	}
 	_, err = db.Exec(fmt.Sprintf(`DROP TABLE raw;
  CREATE TEMP VIEW current_window AS SELECT * FROM logs WHERE ts>=%d;
+ CREATE TEMP VIEW review_window AS SELECT *,'' AS scope FROM current_window;
  CREATE TEMP VIEW history AS SELECT * FROM logs WHERE ts>=%d AND ts<%d`, start, start-7*Day, start))
 	if err != nil {
 		return nil, err
@@ -275,13 +285,19 @@ func (s *Snapshot) Trends() ([]Trend, error) {
 }
 
 func (s *Snapshot) Groups(minimum int, scripts []string) ([]Group, error) {
+	if _, err := s.db.Exec(routeScopes, s.End-s.width, s.End-s.width-600, minimum, minimum, minimum); err != nil {
+		return nil, err
+	}
+	if _, err := s.db.Exec(reviewWindow); err != nil {
+		return nil, err
+	}
 	end := float64(s.End) - 0.000001
-	return query[Group](s, anomalies, end, s.End-s.width-7*Day, end, s.width, scripts, minimum, minimum)
+	return query[Group](s, anomalies, end, s.End-s.width-7*Day, end, s.width, scripts, minimum, s.width, minimum)
 }
 
 func (s *Snapshot) Evidence(k Key) (ev Evidence, err error) {
-	args := []any{k.Host, k.JA4, k.ASN}
-	const where = ` FROM current_window WHERE host=? AND ja4=? AND asn=? `
+	args := []any{k.Host, k.JA4, k.ASN, k.Scope}
+	const where = ` FROM review_window WHERE host=? AND ja4=? AND asn=? AND scope=? `
 	ev.Paths, err = query[PathCount](s, `SELECT * FROM (SELECT path_template,count(*) AS n,min(ts) AS first_seen`+where+`GROUP BY path_template ORDER BY n DESC,first_seen LIMIT 20) ORDER BY first_seen`, args...)
 	if err != nil {
 		return
@@ -312,7 +328,7 @@ func (s *Snapshot) Replay(r policy.Rule, k Key) (v Replay, err error) {
 	if err != nil {
 		return
 	}
-	err = s.db.QueryRow(stats+"current_window WHERE host=? AND ja4=? AND asn=?", append(args, k.Host, k.JA4, k.ASN)...).Scan(&v.Cluster, &v.TP)
+	err = s.db.QueryRow(stats+"review_window WHERE host=? AND ja4=? AND asn=? AND scope=?", append(args, k.Host, k.JA4, k.ASN, k.Scope)...).Scan(&v.Cluster, &v.TP)
 	v.Passed = err == nil && v.Qualifies()
 	return
 }
