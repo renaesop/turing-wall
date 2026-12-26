@@ -182,6 +182,7 @@ JOIN transitions x USING(host,ja4,asn,scope) JOIN nearby b USING(host,ja4,asn) C
 WHERE NOT rollout
 ), qualified AS (
  SELECT s.*,
+  n>=10*minimum AND distinctroutes=1 AND length(scope)=64 AS compact,
   n>=minimum AND (scan OR mismatch OR volume IS NOT NULL OR
     (spread AND (NOT successful OR peak>=5 OR (baseline=0 AND scope<>'` + Isolated + `') OR ja4<>'' OR asn<>0))) AS standard,
   n>=2 AND prior_windows>0 AND n+prior_n>=minimum AND

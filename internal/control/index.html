@@ -48,6 +48,7 @@
 {{if .Group.Endpoint}}<p>Route spike on {{.Group.Endpoint}} · {{.Group.Volume}} requests · {{printf "%.1f" .Group.Normal}} expected</p>{{end}}
 {{if .Group.WindowSeconds}}<p>{{.Group.WindowSeconds}} s window · {{.Group.Active}} active seconds · {{.Group.Peak}} req/s peak · {{.Group.DistinctRoutes}} routes · {{.Group.ClientErrors}} client errors · {{.Group.DailyPeak}} requests at most in the seven matching slots</p>{{end}}
 {{if eq .Group.Scope "established"}}<p>Established routes seen on at least three prior days</p>{{else if .Group.IsFamily}}<p>Related paths sharing a first segment · client identity unavailable</p>{{else if eq .Group.Scope "isolated"}}<p>Isolated successful requests on new routes</p>{{else if .Group.Scope}}<p>Grouped by method and route · {{.Group.HistoryCount}} requests across {{.Group.DaysSeen}} of the previous seven days · {{.Group.RecentCount}} in the last ten minutes</p>{{end}}
+{{if .Group.Compact}}<p>The reviewers received the concentrated route and its own history. Nearby activity below is for local inspection only.</p>{{end}}
 {{if or .Group.PriorN .Group.Cluster .Group.Recurring}}
 <h3>Linked activity</h3>
 <p>Current window · {{.Group.N}} requests · {{.Group.Writes}} writes · {{.Group.ClientErrors}} client errors · {{.Group.ServerErrors}} server errors</p>

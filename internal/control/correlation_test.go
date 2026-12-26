@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/renaesop/turing-wall/internal/logs"
+	"github.com/renaesop/turing-wall/internal/policy"
 )
 
 func TestWindowAttributionKeepsSingletonsSeparate(t *testing.T) {
@@ -89,5 +90,18 @@ func TestCorrelatedReviewInConsole(t *testing.T) {
 	}
 	if strings.Contains(page, "/actions/challenge/") || strings.Contains(page, "/actions/block/") {
 		t.Fatal("unexpected approval controls")
+	}
+}
+
+func TestCompactSummaryRetainsRouteHistory(t *testing.T) {
+	g := logs.Group{Key: logs.Key{Host: testHost, Scope: "opaque"}, N: 200, RecentCount: 23, HistoryCount: 41, NeighboringErrors: 201, PriorN: 57}
+	for _, mode := range []bool{false, true} {
+		g.Compact = mode
+		summary, _ := summarize(g, logs.Evidence{}, logs.Profile{}, policy.NewMapping())
+		var ev map[string]any
+		must(t, json.Unmarshal([]byte(summary), &ev))
+		if ev["route_requests_prior_10m"] != 23.0 || ev["route_requests_prior_7d"] != 41.0 || (ev["context"] != nil) == mode || (ev["prior"] != nil) == mode {
+			t.Fatal(summary)
+		}
 	}
 }

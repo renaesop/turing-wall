@@ -112,3 +112,34 @@ func TestSparseFamily(t *testing.T) {
 		t.Fatal(g)
 	}
 }
+
+func TestConcentratedRouteThreshold(t *testing.T) {
+	dir := t.TempDir()
+	f, err := os.Create(filepath.Join(dir, "events.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []int{49, 50} {
+		for i := 0; i < n; i++ {
+			fmt.Fprintf(f, `{"ts":20,"host":"site%d","method":"POST","path":"/write","status":200}`+"\n", n)
+		}
+		fmt.Fprintf(f, `{"ts":21,"host":"site%d","method":"GET","path":"/misc","status":200}`+"\n", n)
+	}
+	if err = f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err := OpenWindow(dir, 120, false, 120)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	groups, err := s.Groups(5, nil)
+	if err != nil || len(groups) != 2 {
+		t.Fatal(groups, err)
+	}
+	for _, g := range groups {
+		if (g.N == 50) != g.Compact || g.DistinctRoutes != 1 {
+			t.Fatalf("unexpected summary selection: %+v", g)
+		}
+	}
+}

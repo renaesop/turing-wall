@@ -43,7 +43,7 @@ The default window is two minutes. DuckDB groups requests by site, JA4 and ASN. 
 When JA4 and ASN are unavailable, a single site can mix unrelated clients. If any method and route pair falls below `MIN_REQUESTS`, apply these rules in order.
 
 1. Group sparse pairs seen on three or more of the previous seven days as established traffic.
-2. Keep related routes together by their first path segment. Require multiple templates and mixed read/write methods or errors over the combined interval, with at least `MIN_REQUESTS` requests. A successful directory path, three or more distinct templates and an error also qualify. Exclude empty and placeholder roots. Pairs with at least ten times the minimum stay separate.
+2. Keep related routes together by their first path segment. Require multiple templates and mixed read/write methods or errors over the combined interval, with at least `MIN_REQUESTS` requests. A successful directory path, three or more distinct templates and an error also qualify. Exclude empty and placeholder roots. Pairs with at least ten times the minimum stay separate. Reviewers receive a compact summary for these single-route bursts, including route-specific history. The console keeps broader context available for operators.
 3. Split a busy method and template into its own group. A pair with at least two new requests also qualifies if it reaches the minimum together with its recent history.
 4. Where established traffic exists, isolate successful one-off pairs absent from the seven-day history when their first segment occurs only once in the combined interval. For these groups, diversity alone requires a peak of at least five requests per second. Other sparse routes stay together.
 

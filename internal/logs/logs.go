@@ -48,7 +48,7 @@ type Group struct {
 	MixedPaths                                       int64 `json:"mixed_paths"`
 	MixedStatusPaths                                 int64 `json:"recovered_paths"`
 	DirectoryWalk                                    bool  `json:"directory_walk"`
-	Standard, Recurring, Cluster                     bool
+	Standard, Recurring, Cluster, Compact            bool
 	Normal                                           float64
 	Err, Baseline, Score                             float64
 	Successful, Proportional                         bool
