@@ -238,7 +238,9 @@ func (p *Profile) Assess(x Input) (string, bool) {
 	if rt != nil && !rt.Layouts[r.layout] {
 		return "parameter_layout", true
 	}
-	novel := 0
+	// Score each value independently. A long form can accumulate many
+	// unrelated, weak deviations across otherwise normal fields.
+	maxNovel := 0
 	rare := p.Paths.inspect(r.path, false)
 	for _, f := range r.fields {
 		if rt != nil {
@@ -251,14 +253,14 @@ func (p *Profile) Assess(x Input) (string, bool) {
 			}
 		}
 		if p.Calibration != nil {
-			novel += p.Calibration.inspect(f.value, false)
+			maxNovel = max(maxNovel, p.Calibration.inspect(f.value, false))
 		}
 		rare += p.Keys.inspect(f.name, false) + p.Values.inspect(f.value, false)
 	}
 	if rare >= rareLimit {
 		return "unusual_syntax", true
 	}
-	if novel >= 10 {
+	if maxNovel >= 8 {
 		return "unseen_value_sequences", true
 	}
 	return "", true

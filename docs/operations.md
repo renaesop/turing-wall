@@ -93,7 +93,7 @@ The tool creates a new private file. Give only the gateway process read access t
 | `parameter_layout` | A well-sampled method and path saw an unfamiliar combination of query and form names. Order is ignored. Location and multiplicity matter. |
 | `field_character_class` | A frequently observed field used a previously unseen class of byte. Letters, digits and high bytes are grouped separately. ASCII punctuation retains its identity. |
 | `unusual_syntax` | At least five three-class windows in the decoded path, names or values occurred fewer than three times in the corresponding training data. |
-| `unseen_value_sequences` | A calibrated profile saw ten or more previously unseen five-class sequences in decoded field values. |
+| `unseen_value_sequences` | A calibrated profile saw eight or more previously unseen five-class sequences within one decoded field value. |
 | `recurring_capture` | A familiar CRS capture matched an otherwise ordinary request. The decision log includes the rule ID and mode without the captured value. |
 
 **Optional calibration.** Add `-precision` to the offline training command to build a versioned profile with the pinned Coraza ruleset. Review the normal traffic carefully and keep it isolated from untrusted submissions. A recurring capture must match the same rule, variable type and case-folded token on at least five separate training records. Profiles store only digests of these keys. Retrain after changing the ruleset.

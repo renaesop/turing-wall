@@ -131,3 +131,30 @@ func TestCalibrationFeatures(t *testing.T) {
 		t.Fatal("unsupported input eligible for calibration")
 	}
 }
+
+// Field values can contain unfamiliar combinations of familiar triples.
+// Never combine unrelated deviations spread across many fields.
+func TestNovelSequencesStayWithinOneField(t *testing.T) {
+	p := New()
+	p.Version = 2
+	p.Calibration = &Calibration{Ruleset: ruleset, Patterns: map[uint64]bool{}, Signals: map[string]uint8{}}
+	for range minSamples {
+		if err := p.Observe(Input{"GET", "/catalog?first=abc&second=abc", ""}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := p.Finish(); err != nil {
+		t.Fatal(err)
+	}
+	// Three letters expose all letter trigrams. Longer fields have five-class
+	// sequences that were never present in the short training values.
+	for _, tc := range []struct{ target, want string }{
+		{"/catalog?first=abcdefgh&second=abcdefgh", ""},
+		{"/catalog?first=abcdefghi&second=abc", ""},
+		{"/catalog?first=abcdefghij&second=abc", "unseen_value_sequences"},
+	} {
+		if got := p.Match(Input{"GET", tc.target, ""}); got != tc.want {
+			t.Errorf("got %q want %q", got, tc.want)
+		}
+	}
+}
