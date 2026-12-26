@@ -66,6 +66,12 @@ func summarize(g logs.Group, ev logs.Evidence, p logs.Profile, m *policy.Mapping
 	data["span_seconds"] = g.Span
 	data["distinct_routes"] = g.DistinctRoutes
 	data["client_errors"] = g.ClientErrors
+	if g.ExcessErrors || g.ExcessLinked {
+		data["failure_rate"] = g.FailureRate
+		data["base_failure_rate"] = g.BaseFailureRate
+		data["elevated_errors"] = g.ExcessErrors
+		data["elevated_linked_errors"] = g.ExcessLinked
+	}
 	data["daily_peak"] = g.DailyPeak
 	// A few reads or errors elsewhere can distort a very large, homogeneous
 	// burst. Keep the current route's direct evidence and its own history.

@@ -2,11 +2,14 @@ package requestprofile
 
 import (
 	"errors"
+	"slices"
 	"strconv"
+	"strings"
 
 	defaults "github.com/corazawaf/coraza-coreruleset/coraza/v3"
 	crs "github.com/corazawaf/coraza-coreruleset/crs/v4"
 	"github.com/corazawaf/coraza/v3"
+	"github.com/corazawaf/coraza/v3/types/variables"
 	"github.com/jcchavezs/mergefs"
 )
 
@@ -15,6 +18,30 @@ import (
 type Trainer struct {
 	model *Profile
 	waf   coraza.WAF
+	votes map[string]*contexts
+}
+
+// Count independent paths and, for argument captures, independent names.
+// Duplicating a record or varying values on one route gives no extra votes.
+// These bounded sets exist only during training.
+type contexts struct {
+	paths, names []string
+}
+
+func distinct(set []string, key string) []string {
+	if len(set) < support && !slices.Contains(set, key) {
+		return append(set, key)
+	}
+	return set
+}
+
+func (v *contexts) observe(path, name string) int {
+	v.paths = distinct(v.paths, digest(path))
+	if name == "" {
+		return len(v.paths)
+	}
+	v.names = distinct(v.names, digest(name))
+	return min(len(v.paths), len(v.names))
 }
 
 func NewTrainer(precision bool) (*Trainer, error) {
@@ -34,7 +61,8 @@ func NewTrainer(precision bool) (*Trainer, error) {
 		return nil, err
 	}
 	t.waf = waf
-	t.model.Version = 2
+	t.model.Version = CalibrationVersion
+	t.votes = make(map[string]*contexts)
 	t.model.Calibration = &Calibration{Ruleset: ruleset, Patterns: map[uint64]bool{}, Signals: map[string]uint8{}}
 	return t, nil
 }
@@ -67,19 +95,30 @@ func (t *Trainer) Observe(x Input) error {
 	if _, err := tx.ProcessRequestBody(); err != nil {
 		return errors.New("cannot inspect training request")
 	}
-	// Each request can contribute at most one vote per capture.
-	seen := map[string]bool{}
+	// File signals need independent paths. Replaying one file, even with
+	// varying arguments, must never lower its CRS threshold.
+	path, _, _ := strings.Cut(x.Target, "?")
 	signals := t.model.Calibration.Signals
 	for _, m := range tx.MatchedRules() {
 		if m.Rule().ID() < 920000 || m.Rule().ID() > 932260 {
 			continue
 		}
-		k := signal(m)
-		if k == "" || seen[k] || signals[k] >= support {
+		k := signal(m, x)
+		if k == "" || signals[k] >= support {
 			continue
 		}
-		seen[k] = true
-		signals[k]++
+		data := m.MatchedDatas()[0]
+		name := ""
+		if data.Variable() == variables.Args || data.Variable() == variables.ArgsNames {
+			name = data.Key()
+		}
+		if t.votes[k] == nil {
+			t.votes[k] = &contexts{}
+		}
+		signals[k] = uint8(t.votes[k].observe(path, name))
+		if signals[k] == support {
+			delete(t.votes, k)
+		}
 		if len(signals) > maxFeatures {
 			return errors.New("too many distinct CRS signals")
 		}

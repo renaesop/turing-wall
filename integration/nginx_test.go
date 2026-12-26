@@ -50,6 +50,11 @@ func startLocal(t *testing.T, cmd *exec.Cmd, socket string) func() {
 }
 
 func TestNGINX(t *testing.T) {
+	t.Run("defaults", func(t *testing.T) { testNGINX(t, 0) })
+	t.Run("trusted_network", func(t *testing.T) { testNGINX(t, 64512) })
+}
+
+func testNGINX(t *testing.T, asn int64) {
 	dir := t.TempDir()
 	nginx := os.Getenv("NGINX_BIN")
 	if nginx == "" {
@@ -84,7 +89,10 @@ func TestNGINX(t *testing.T) {
 		return string(b)
 	}
 	// Synthetic local GeoIP result. The distribution defaults to unknown.
-	logging := strings.Replace(read("logging"), "default 0;", "default 64512;", 1)
+	logging := read("logging")
+	if asn != 0 {
+		logging = strings.Replace(logging, "default 0;", fmt.Sprintf("default %d;", asn), 1)
+	}
 	checkSock := filepath.Join(dir, "check.sock")
 	conf := fmt.Sprintf(`daemon off;
 master_process off;
@@ -132,7 +140,11 @@ http {
 		req.Header.Set("Authorization", "Bearer private-auth")
 		req.Header.Set("Cookie", "private-cookie=secret")
 		req.Header.Set("X-TW-Method", "DELETE")
-		req.Header.Set("X-TW-ASN", "64513")
+		spoof := "64513"
+		if asn == 0 {
+			spoof = "64512"
+		} // A forged identity would match the active rule.
+		req.Header.Set("X-TW-ASN", spoof)
 		req.Header.Set("X-TW-JA4", "untrusted")
 		resp, e := client.Do(req)
 		check(t, e)
@@ -155,7 +167,7 @@ http {
 	slow := &http.Server{ReadTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		h := r.Header.Get
-		captured <- r.URL.RequestURI() == "/check" && r.Method == "GET" && len(body) == 0 && h("Cookie") == "" && h("Authorization") == "" && h("X-TW-JA4") == "" && h("X-TW-ASN") == "64512" && h("X-TW-Path") == "/items/42" && h("X-TW-Method") == "POST"
+		captured <- r.URL.RequestURI() == "/check" && r.Method == "GET" && len(body) == 0 && h("Cookie") == "" && h("Authorization") == "" && h("X-TW-JA4") == "" && h("X-TW-ASN") == fmt.Sprint(asn) && h("X-TW-Path") == "/items/42" && h("X-TW-Method") == "POST"
 		<-r.Context().Done()
 	})}
 	go slow.Serve(ln)
@@ -189,12 +201,32 @@ http {
 	r.ID = "denied"
 	r.Action = "block"
 	check(t, g.Replace(now, []control.Rule{r}, nil))
-	before := calls.Load()
-	request("POST", path, 403)
-	if calls.Load() != before {
-		t.Fatal("block reached origin")
+	// Assert the client and origin outcomes independently on every decision.
+	// One wrong allow and one wrong deny must not cancel in totals.
+	var denies int64
+	for _, tc := range []struct {
+		method, path string
+		matches      bool
+	}{
+		{"POST", path, true},
+		{"POST", "/items/703", true},
+		{"POST", "/items/5?color=blue", true},
+		{"GET", path, false},
+		{"POST", "/items/latest", false},
+		{"POST", "/items/4/edit", false},
+		{"POST", "/orders/42", false},
+	} {
+		status, forwarded := 201, int32(1)
+		if asn != 0 && tc.matches {
+			status, forwarded = 403, 0
+			denies++
+		}
+		before := calls.Load()
+		request(tc.method, tc.path, status)
+		if n := calls.Load() - before; n != forwarded {
+			t.Fatalf("%s %s: origin received %d requests, want %d", tc.method, tc.path, n, forwarded)
+		}
 	}
-	request("GET", path, 201)
 	request("GET", "/origin-failure", 503)
 	request("GET", "/origin-denied", 403)
 	check(t, g.Replace(now, nil, nil))
@@ -212,8 +244,12 @@ http {
 			t.Fatal("log privacy regression")
 		}
 		for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
-			if !json.Valid([]byte(line)) {
-				t.Fatalf("invalid access record %q", line)
+			var rec struct {
+				ASN       *int64
+				JA4, JA4H string
+			}
+			if json.Unmarshal([]byte(line), &rec) != nil || rec.ASN == nil || *rec.ASN != asn || rec.JA4 != "" || rec.JA4H != "" {
+				t.Fatalf("unexpected access record %q", line)
 			}
 		}
 	}
@@ -222,19 +258,23 @@ http {
 	defer s.Close()
 	hits, _, e := s.Health()
 	check(t, e)
-	if hits["observed"].Hits != 1 || hits["denied"].Hits != 1 {
+	observed, items, passive := int64(1), int64(8), int64(1)
+	if asn == 0 {
+		observed, items, passive = 0, 0, 0
+	}
+	if hits["observed"].Hits != observed || hits["denied"].Hits != denies {
 		t.Fatalf("incorrect NGINX actions: %v", hits)
 	}
-	key := logs.Key{Host: r.Host, ASN: 64512}
+	key := logs.Key{Host: r.Host, ASN: asn}
 	for _, tc := range []struct {
 		expr    string
 		matches int64
-	}{{r.Expression, 6}, {`asn == 64512 && path_template == "/passive/:id"`, 1}} {
+	}{{r.Expression, items}, {`asn == 64512 && path_template == "/passive/:id"`, passive}} {
 		compiled, e := policy.Parse(tc.expr, r.Host, nil)
 		check(t, e)
 		stats, e := s.Replay(compiled, key)
 		check(t, e)
-		if stats.TP != tc.matches {
+		if stats.Cluster == 0 || stats.TP != tc.matches {
 			t.Fatalf("DuckDB replay %s: %+v", tc.expr, stats)
 		}
 	}

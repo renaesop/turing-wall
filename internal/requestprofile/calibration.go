@@ -19,9 +19,10 @@ type Calibration struct {
 }
 
 const (
-	ruleset = "OWASP_CRS/4.31.0"
-	support = 5
-	mask5   = 1<<45 - 1
+	CalibrationVersion = 3
+	ruleset            = "OWASP_CRS/4.31.0"
+	support            = 5
+	mask5              = 1<<45 - 1
 )
 
 func (p *Profile) validCalibration() bool {
@@ -29,7 +30,7 @@ func (p *Profile) validCalibration() bool {
 	if c == nil {
 		return p.Version == 1
 	}
-	if p.Version != 2 || c.Ruleset != ruleset || c.Patterns == nil || len(c.Patterns) > maxFeatures || c.Signals == nil || len(c.Signals) > maxFeatures {
+	if (p.Version != 2 && p.Version != CalibrationVersion) || c.Ruleset != ruleset || c.Patterns == nil || len(c.Patterns) > maxFeatures || c.Signals == nil || len(c.Signals) > maxFeatures {
 		return false
 	}
 	for id, n := range c.Signals {
@@ -71,7 +72,7 @@ func (c *Calibration) inspect(v string, train bool) int {
 
 // Fingerprint only pinned CRS captures on request paths or form/query
 // arguments. Never learn headers, protocol failures, or whole rule IDs.
-func signal(m types.MatchedRule) string {
+func signal(m types.MatchedRule, x Input) string {
 	id := m.Rule().ID()
 	data := m.MatchedDatas()
 	if len(data) == 0 || m.Rule().Version() != ruleset {
@@ -106,19 +107,24 @@ func signal(m types.MatchedRule) string {
 	if token == "" || len(token) > 128 {
 		return ""
 	}
-	return digest(fmt.Sprintf("%d/%d/%s", id, scope, strings.ToLower(token)))
+	if (scope == variables.Args || scope == variables.ArgsNames) && data[0].Key() == "" {
+		return ""
+	}
+	// A reusable site signal needs independent training contexts (see
+	// Trainer). Never transfer an exception across request methods.
+	return digest(fmt.Sprintf("v3/%s/%d/%d/%s", digest(x.Method), id, scope, strings.ToLower(token)))
 }
 
 // Familiar returns the one rule responsible for a five-point score.
 // A second scored finding, missing capture or unrecognized rule keeps
 // standard CRS enforcement. Administrative rules have no critical severity.
-func (c *Calibration) Familiar(matches []types.MatchedRule) int {
+func (c *Calibration) Familiar(matches []types.MatchedRule, x Input) int {
 	known := 0
 	for _, m := range matches {
 		if m.Rule().Severity() != types.RuleSeverityCritical {
 			continue
 		}
-		if known != 0 || c.Signals[signal(m)] != support {
+		if known != 0 || c.Signals[signal(m, x)] != support {
 			return 0
 		}
 		known = m.Rule().ID()

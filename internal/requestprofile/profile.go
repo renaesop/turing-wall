@@ -220,8 +220,34 @@ func (p *Profile) Finish() error {
 	return nil
 }
 
-// Match returns only a static reason, never request content. Oversized or
-// unsupported data leaves the independent CRS decision intact.
+// AddedParameter is advisory. It neither blocks a request nor makes the
+// transaction eligible for a calibrated reduction in CRS enforcement.
+const AddedParameter = "additional_parameter"
+
+// Only a single new name may extend a known layout. An extra copy, a moved
+// parameter, a missing name or a renamed field changes the original contract.
+func (r parsed) extends(rt *route) bool {
+	keys := make([]string, 0, len(r.fields))
+	added := false
+	for _, f := range r.fields {
+		if rt.Fields[f.key] != nil {
+			keys = append(keys, f.key)
+			continue
+		}
+		if added || f.name == "" || rt.Fields[digest("\x00"+f.name)] != nil || rt.Fields[digest("\x01"+f.name)] != nil {
+			return false
+		}
+		added = true
+	}
+	if !added {
+		return false
+	}
+	slices.Sort(keys)
+	return rt.Layouts[digest(strings.Join(keys, ""))]
+}
+
+// Match returns only a static reason, never request content. AddedParameter
+// is observation-only. Oversized or unsupported data keeps CRS intact.
 func (p *Profile) Match(x Input) string {
 	reason, _ := p.Assess(x)
 	return reason
@@ -235,11 +261,12 @@ func (p *Profile) Assess(x Input) (string, bool) {
 		return "", false
 	}
 	rt := p.Routes[r.route]
-	if rt != nil && !rt.Layouts[r.layout] {
+	extension := rt != nil && !rt.Layouts[r.layout]
+	if extension && !r.extends(rt) {
 		return "parameter_layout", true
 	}
-	// Score each value independently. A long form can accumulate many
-	// unrelated, weak deviations across otherwise normal fields.
+	// Keep path syntax separate from each name/value pair. Several weak
+	// deviations in unrelated fields do not corroborate one another.
 	maxNovel := 0
 	rare := p.Paths.inspect(r.path, false)
 	for _, f := range r.fields {
@@ -255,13 +282,16 @@ func (p *Profile) Assess(x Input) (string, bool) {
 		if p.Calibration != nil {
 			maxNovel = max(maxNovel, p.Calibration.inspect(f.value, false))
 		}
-		rare += p.Keys.inspect(f.name, false) + p.Values.inspect(f.value, false)
+		rare = max(rare, p.Keys.inspect(f.name, false)+p.Values.inspect(f.value, false))
 	}
 	if rare >= rareLimit {
 		return "unusual_syntax", true
 	}
 	if maxNovel >= 8 {
 		return "unseen_value_sequences", true
+	}
+	if extension {
+		return AddedParameter, true
 	}
 	return "", true
 }

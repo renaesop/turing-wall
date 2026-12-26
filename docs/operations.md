@@ -42,7 +42,7 @@ The console uses Go templates and bundled [HTMX](../internal/control/static/htmx
 
 The default window is two minutes. DuckDB groups requests by site, JA4 and ASN. The previous ten minutes provide context. The seven daily comparisons still use windows with the same duration as the current one. Only requests in the current window count toward an event and its replay coverage. Historical overlap still uses the entire site.
 
-When JA4 and ASN are unavailable, a single site can mix unrelated clients. If any method and route pair falls below `MIN_REQUESTS`, apply these rules in order.
+Many clients can share an ASN. When JA4 is missing, partition routes within each site and ASN, including the unknown network (ASN 0). Keep recent and historical evidence within that same boundary. If any method and route pair falls below `MIN_REQUESTS`, apply these rules in order.
 
 1. Group sparse pairs seen on three or more of the previous seven days as established traffic.
 2. Keep related routes together by their first path segment. Require multiple templates and mixed read/write methods or errors over the combined interval, with at least `MIN_REQUESTS` requests. A successful directory path, three or more distinct templates and an error also qualify. Exclude empty and placeholder roots. Pairs with at least ten times the minimum stay separate. Reviewers receive a compact summary for these single-route bursts, including route-specific history. The console keeps broader context available for operators.
@@ -50,6 +50,8 @@ When JA4 and ASN are unavailable, a single site can mix unrelated clients. If an
 4. Where established traffic exists, isolate successful one-off pairs absent from the seven-day history when their first segment occurs only once in the combined interval. For these groups, diversity alone requires a peak of at least five requests per second. Other sparse routes stay together.
 
 If every pair clears the minimum, keep the group intact for the site-wide growth check. Matching a path or first segment does not identify an individual client.
+
+High route diversity needs a peak of at least five requests per second or three or more errors with an elevated error fraction. A fingerprint, a shared ASN or an occasional non-success response alone cannot corroborate diversity. The separate spike, fingerprint mismatch and 403/404 scan checks still apply.
 
 ### Cross-window review
 
@@ -60,9 +62,11 @@ The controller links matching route templates across methods under the same site
 | Recurring activity | At least two current requests, at least one linked prior slot and at least `MIN_REQUESTS` combined, plus one of the patterns below |
 | Related requests | At least three current requests, plus directory activity, errors across multiple routes, or read/write activity on the same route with three current writes and a zero baseline |
 
-Recurring patterns include three combined errors, a route with reads and writes plus three combined writes, or repeated writes in both periods with a zero baseline. A burst with at least five requests, a peak of three per second and a zero baseline can qualify. Another signal requires five current requests, two previous slots, mixed responses on a route and at least three routes with client errors in the broader site and identity context. That context may include unrelated clients.
+An elevated error fraction means the share of 4xx and 5xx responses is at least ten percentage points above the mean share in prior matching daily slots. Missing history uses zero. When elevated, the evidence records `failure_rate`, `base_failure_rate`, `elevated_errors` and `elevated_linked_errors`. The last flag compares the combined recent and current counts to the same baseline.
 
-For the related-request error check, require three errors and three routes in the current group, or at least five requests across three routes with two client errors and a peak of three per second. A zero baseline can reflect missing history. The console shows prior counts separately from current activity and records the reasoning behind each model score.
+Recurring patterns include three combined errors with an elevated combined fraction, a route with reads and writes plus three combined writes with either a zero baseline or elevated combined fraction, or repeated writes in both periods with a zero baseline. A burst with at least five requests, a peak of three per second and a zero baseline can qualify. Another signal requires five current requests, two previous slots, mixed responses on a route, an elevated combined fraction and at least three routes with client errors in the broader site and identity context. That context may include unrelated clients.
+
+For the related-request error check, require an elevated current error fraction and either three errors and three routes in the current group, or at least five requests across three routes with two client errors and a peak of three per second. A zero baseline can reflect missing history. The console shows prior counts separately from current activity and records the reasoning behind each model score.
 
 For a directory pattern or a family with both mixed methods and mixed response classes on its templates, inspect **Route order**. The console shows up to four active templates. Each row separates prior and current reads, writes and errors. The order flags require strictly increasing timestamps. They establish that two observations occurred in sequence. They cannot establish that one actor caused both. Reviewers receive masked aliases and relative times within the existing 2 KiB evidence budget.
 
@@ -128,19 +132,20 @@ The tool creates a new private file. Give only the gateway process read access t
 
 | Reason in gateway logs | Evidence |
 | --- | --- |
-| `parameter_layout` | A well-sampled method and path saw an unfamiliar combination of query and form names. Order is ignored. Location and multiplicity matter. |
+| `additional_parameter` | Removing one previously unseen, nonempty parameter name restores a known layout. This is advisory in all modes. Field and syntax checks still run, and CRS scoring cannot be relaxed on this request. |
+| `parameter_layout` | Other changes to a retained layout, including removals, moves and new repetitions. Order is ignored. Location and multiplicity matter. |
 | `field_character_class` | A frequently observed field used a previously unseen class of byte. Letters, digits and high bytes are grouped separately. ASCII punctuation retains its identity. |
-| `unusual_syntax` | At least five three-class windows in the decoded path, names or values occurred fewer than three times in the corresponding training data. |
+| `unusual_syntax` | At least five three-class windows in the decoded path or within a single name/value pair occurred fewer than three times in the corresponding training data. Weak signals across fields are kept separate. |
 | `unseen_value_sequences` | A calibrated profile saw eight or more previously unseen five-class sequences within one decoded field value. |
 | `recurring_capture` | A familiar CRS capture matched an otherwise ordinary request. The decision log includes the rule ID and mode without the captured value. |
 
-**Optional calibration.** Add `-precision` to the offline training command to build a versioned profile with the pinned Coraza ruleset. Review the normal traffic carefully and keep it isolated from untrusted submissions. A recurring capture must match the same rule, variable type and case-folded token on at least five separate training records. Profiles store only digests of these keys. Retrain after changing the ruleset.
+**Optional calibration.** Add `-precision` to the offline training command to build a versioned profile with the pinned Coraza ruleset. Review the normal traffic carefully and keep it isolated from untrusted submissions. Version 3 requires the same method, rule, variable type and case-folded token across at least five distinct paths. Argument signals also require five distinct field names. Repeat observations of one path or field cannot establish a site-wide exception. The trainer discards the supporting sets and stores only signal digests and counts. Version 2 profiles remain readable in shadow and enforcement modes. Retrain before using precision mode or changing the ruleset.
 
 `TW_PROFILE_MODE=precision` opts into a change in blocking behavior. A single familiar file or argument signature on a structurally ordinary request can become an alert. Ambiguous captures, unsupported input, additional scoring signals, and unfamiliar findings retain CRS enforcement. A malicious request that resembles an approved pattern could be missed. Use an isolated site, review each affected rule, and validate independently before enabling this mode. Return to `enforce` to keep structure checks while restoring standard CRS scoring.
 
 Route checks require at least 100 samples and at most eight distinct layouts. Field checks require 100 field observations. The trainer tracks up to 4,096 method and path pairs. Sparse, variable and new routes still receive the site-wide syntax check. The profile skips inputs over 64 KiB or 256 fields and does not inspect non-form bodies. Existing CRS checks still apply. The profile contains class counts, bitsets and hashed metadata. Treat it as sensitive. Live requests never update it.
 
-These are deterministic anomaly checks. They provide no probability estimate. In enforcement mode a profile match returns 403 under rule 10008, independently of the control plane's temporary rule modes, model approvals and emergency stop. The profile defaults to off. Keep it in observation until local false positives are acceptable.
+These are deterministic anomaly checks. They provide no probability estimate. In enforcement mode a blocking profile match returns 403 under rule 10008, independently of the control plane's temporary rule modes, model approvals and emergency stop. The profile defaults to off. Keep it in observation until local false positives are acceptable.
 
 ## Configuration
 

@@ -134,3 +134,66 @@ func TestShortReplayWindows(t *testing.T) {
 		}
 	}
 }
+
+func TestHoldoutPreservesSharedRoutesAndGroundTruth(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "recorded")
+	var b strings.Builder
+	// An unlabeled history row is never counted. Eight requests are
+	// evaluated in one window, across two ASNs with the same template.
+	b.WriteString(`{"ts":1199,"host":"internal.test","method":"GET","path":"/cart/1","status":200,"asn":64512}` + "\n")
+	for i := range 8 {
+		label, asn := "benign", 64512
+		if i < 3 {
+			label = "malicious"
+		}
+		if i >= 6 {
+			asn = 64513
+		}
+		fmt.Fprintf(&b, `{"ts":%d,"host":"internal.test","method":"GET","path":"/cart/%d?secret=raw","asn":%d,"status":404,"label":%q}`+"\n", 1200+i, i, asn, label)
+	}
+	b.WriteString(`{"ts":1209,"host":"internal.test","method":"GET","path":"/other","status":200,"asn":64512,"label":"benign"}` + "\n")
+	must(t, os.WriteFile(path, []byte(b.String()), 0600))
+	cfg := Config{Days: 7, Min: 5, Top: 5, WindowSeconds: 120}
+	var got TimelineReport
+	must(t, Holdout(cfg, path, 1200, func(w WindowResult) error {
+		got.Add(w)
+		if len(w.Candidates) != 1 {
+			t.Fatal(w)
+		}
+		c := w.Candidates[0]
+		if c.key.ASN != 64512 || c.key.Scope == "" || c.Counts != (Counts{Trace: 3, Normal: 3}) {
+			t.Fatal(c)
+		}
+		payload, err := json.Marshal(w)
+		must(t, err)
+		for _, private := range []string{"internal.test", "secret", "label", "malicious", "benign"} {
+			if strings.Contains(string(payload), private) {
+				t.Fatal("private metadata in result", private)
+			}
+		}
+		return nil
+	}))
+	if got.Windows != 1 || got.Requests != (Counts{Trace: 3, Normal: 6}) || got.Scored.Groups != 0 || got.Selected.Groups != 1 {
+		t.Fatal(got)
+	}
+	for _, invalid := range []string{strings.Replace(b.String(), "malicious", "unknown", 1), strings.Replace(b.String(), "malicious", "", 1), strings.Split(b.String(), "\n")[0]} {
+		must(t, os.WriteFile(path, []byte(invalid), 0600))
+		if Holdout(cfg, path, 1200, func(WindowResult) error { t.Fatal("partially scored invalid input"); return nil }) == nil {
+			t.Fatal("invalid holdout accepted")
+		}
+	}
+}
+
+func TestCoverageSeparatesIncompleteScores(t *testing.T) {
+	score := .92
+	var r TimelineReport
+	r.Add(WindowResult{Counts: Counts{100, 10}, Candidates: []Candidate{
+		{Observation: Observation{Confidence: &score, Band: "high"}, Counts: Counts{80, 1}},
+		{Observation: Observation{ModelFailed: true, Confidence: &score, Assessment: &Assessment{.99, .95}, Band: "medium"}, Counts: Counts{2, 1}},
+		{Observation: Observation{ModelFailed: true, Confidence: &score, Assessment: &Assessment{.92, .05}, Band: "high"}, Counts: Counts{3, 1}},
+		{Observation: Observation{Band: "unrated"}, Counts: Counts{1, 1}},
+	}})
+	if r.Selected.Groups != 4 || r.Failed.Groups != 2 || r.Scored.Groups != 2 || r.High.Groups != 2 || r.High.Trace != 83 || r.High.Normal != 2 || r.LargestHighTrace != 80 {
+		t.Fatal(r)
+	}
+}

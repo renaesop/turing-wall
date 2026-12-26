@@ -24,10 +24,10 @@ func (s *Snapshot) sequences(k Key) ([]RouteSequence, error) {
 	return query[RouteSequence](s, `
  WITH series AS (
   SELECT path_template,ts,method,status,true AS live FROM review_window
-   WHERE host=? AND ja4='' AND asn=0 AND scope=?
+   WHERE host=? AND ja4='' AND asn=? AND scope=?
   UNION ALL
   SELECT path_template,ts,method,status,false AS live FROM history
-   WHERE host=? AND ja4='' AND asn=0 AND ts>=? AND NOT "release"
+   WHERE host=? AND ja4='' AND asn=? AND ts>=? AND NOT "release"
     AND '`+FamilyPrefix+`'||sha256(split_part(path_template,'/',2))=?
  ), actions AS (
   SELECT *,method IN ('GET','HEAD') AS reading,
@@ -47,5 +47,5 @@ func (s *Snapshot) sequences(k Key) ([]RouteSequence, error) {
     (min(ts) FILTER(WHERE status>=400)<max(ts) FILTER(WHERE status BETWEEN 200 AND 299)) IS TRUE AS success_after_error
  FROM actions GROUP BY path_template HAVING bool_or(live)
  ORDER BY (read_before_write OR write_before_read) DESC, success_after_error DESC,
-    count(*) FILTER(WHERE live) DESC, path_template LIMIT 4`, k.Host, k.Scope, k.Host, cutoff-Lookback, k.Scope, cutoff, cutoff)
+    count(*) FILTER(WHERE live) DESC, path_template LIMIT 4`, k.Host, k.ASN, k.Scope, k.Host, k.ASN, cutoff-Lookback, k.Scope, cutoff, cutoff)
 }

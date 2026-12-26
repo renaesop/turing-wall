@@ -41,8 +41,8 @@ func newProfileRule(options plugintypes.OperatorOptions) (plugintypes.Operator, 
 	if err != nil {
 		return nil, err
 	}
-	if mode == "precision" && rule.model.Calibration == nil {
-		return nil, errors.New("precision requires a calibrated profile")
+	if mode == "precision" && (rule.model.Calibration == nil || rule.model.Version != requestprofile.CalibrationVersion) {
+		return nil, errors.New("precision requires a newly trained v3 calibration")
 	}
 	return rule, nil
 }
@@ -63,14 +63,14 @@ func (r *profileRule) Evaluate(tx plugintypes.TransactionState, method string) b
 		return false
 	}
 	if reason == "" {
-		if r.model.Calibration != nil && r.mode != "enforce" {
+		if r.model.Version == requestprofile.CalibrationVersion && r.mode != "enforce" {
 			r.reviewCapture(tx, x)
 		}
 		return false
 	}
 	v.TX().Set("tw_profile_reason", []string{reason})
 	slog.Info("turing_wall request profile match", "mode", r.mode, "reason", reason)
-	return r.mode != "shadow"
+	return r.mode != "shadow" && reason != requestprofile.AddedParameter
 }
 
 // Keep the original score and evidence. In precision mode a single
@@ -94,7 +94,7 @@ func (r *profileRule) reviewCapture(tx plugintypes.TransactionState, x requestpr
 	if !ok {
 		return
 	}
-	id := r.model.Calibration.Familiar(history.MatchedRules())
+	id := r.model.Calibration.Familiar(history.MatchedRules(), x)
 	if id == 0 {
 		return
 	}

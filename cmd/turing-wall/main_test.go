@@ -33,6 +33,9 @@ func TestTimelineRequiresExplicitInputs(t *testing.T) {
 	t.Setenv("LLM_MODEL", "")
 	for _, args := range [][]string{
 		{"--trace", "recording", "--normal", "normal"},
+		{"--holdout", "actual"},
+		{"--holdout", "actual", "--start", "61"},
+		{"--holdout", "actual", "--start", "120", "--normal", "normal", "--site", "test", "--trace", "recording"},
 		{"--trace", "recording", "--normal", "normal", "--site", "site", "--window-seconds", "11"},
 		{"--trace", "recording", "--normal", "normal", "--site", "site", "--with-model"},
 	} {

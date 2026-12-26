@@ -94,9 +94,13 @@ func run() error {
 		case "timeline", "evaluate":
 			timeline := os.Args[1] == "timeline"
 			fs := flag.NewFlagSet(os.Args[1], flag.ContinueOnError)
-			var dir, trace, normal, site string
-			var end int64
+			var dir, trace, normal, site, holdout string
+			var summary bool
+			var end, start int64
 			if timeline {
+				fs.StringVar(&holdout, "holdout", "", "timestamped labeled metadata JSONL")
+				fs.Int64Var(&start, "start", 0, "first held-out window boundary in Unix seconds")
+				fs.BoolVar(&summary, "summary", false, "report aggregate first-pass coverage instead of individual windows")
 				fs.StringVar(&trace, "trace", "", "staged HTTP recorder metadata JSONL")
 				fs.StringVar(&normal, "normal", "", "directory with pinned normal splits")
 				fs.StringVar(&site, "site", "", "trace host alias for background traffic")
@@ -110,8 +114,12 @@ func run() error {
 			if err := fs.Parse(os.Args[2:]); err != nil {
 				return err
 			}
-			if timeline && (fs.NArg() != 0 || trace == "" || normal == "" || site == "") {
-				return errors.New("use timeline --trace FILE --normal DIR --site ALIAS [--with-model]")
+			if timeline {
+				simulated := trace != "" && normal != "" && site != "" && holdout == "" && start == 0
+				recorded := holdout != "" && start > 0 && trace == "" && normal == "" && site == ""
+				if fs.NArg() != 0 || !simulated && !recorded {
+					return errors.New("use timeline --trace FILE --normal DIR --site ALIAS or --holdout FILE --start UNIX")
+				}
 			}
 			if !timeline && (fs.NArg() != 0 || dir == "" || end <= 0) {
 				return errors.New("use evaluate --logs DIR --end UNIX [--with-model]")
@@ -133,7 +141,24 @@ func run() error {
 			}
 			if timeline {
 				enc := json.NewEncoder(os.Stdout)
-				return control.Timeline(cfg, trace, normal, site, func(w control.WindowResult) error { return enc.Encode(w) })
+				report := control.TimelineReport{Recorded: holdout != ""}
+				emit := func(w control.WindowResult) error {
+					if !summary {
+						return enc.Encode(w)
+					}
+					report.Add(w)
+					return nil
+				}
+				var err error
+				if report.Recorded {
+					err = control.Holdout(cfg, holdout, start, emit)
+				} else {
+					err = control.Timeline(cfg, trace, normal, site, emit)
+				}
+				if err != nil || !summary {
+					return err
+				}
+				return enc.Encode(report)
 			}
 			observations, err := control.Evaluate(cfg, end)
 			if err != nil {

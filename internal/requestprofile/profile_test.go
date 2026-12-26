@@ -158,3 +158,49 @@ func TestNovelSequencesStayWithinOneField(t *testing.T) {
 		}
 	}
 }
+
+func TestOneNewNameIsAdvisoryOnly(t *testing.T) {
+	p := profileFor(t, Input{"POST", "/checkout?id=123", "note=hello"})
+	for _, tc := range []struct{ target, form, want string }{
+		{"/checkout?lang=en&id=345", "note=hello", AddedParameter},
+		{"/checkout?id=345", "note=hello&color=red", AddedParameter},
+		{"/checkout?id=abc&color=red", "note=hello", "field_character_class"},
+		{"/checkout?id=345&lang=A%2BB%2BC%2BD%2BE", "note=hello", "unusual_syntax"},
+		{"/checkout?id=345&note=hi", "note=hello", "parameter_layout"},
+		{"/checkout?id=345&id=678", "note=hello", "parameter_layout"},
+		{"/checkout?id=345", "renamed=hello", "parameter_layout"},
+		{"/checkout?id=345", "note=hello&color=red&lang=en", "parameter_layout"},
+		{"/checkout?id=345", "note=hello&color=red&color=red", "parameter_layout"},
+	} {
+		if got := p.Match(Input{"POST", tc.target, tc.form}); got != tc.want {
+			t.Errorf("%+v got %q", tc, got)
+		}
+	}
+}
+
+func TestCalibrationRequiresIndependentContexts(t *testing.T) {
+	var onePath, oneField, diverse, files contexts
+	for i := range support * 2 {
+		name := string(rune('a' + i))
+		if onePath.observe("/same", name) != 1 || oneField.observe("/"+name, "same") != 1 {
+			t.Fatal("repeated context counted")
+		}
+		if diverse.observe("/"+name, name) != min(i+1, support) || files.observe("/"+name, "") != min(i+1, support) {
+			t.Fatal("unexpected support")
+		}
+	}
+}
+
+func TestUnrelatedFieldsDoNotAccumulateRareSyntax(t *testing.T) {
+	p := profileFor(t, Input{"GET", "/site?a=abc&b=abc&c=abc", ""})
+	// A sparse route still gets the site-wide syntax check. Each of three
+	// unrelated values has a small deviation, none strong on its own.
+	for _, v := range []struct{ target, want string }{
+		{"/other?a=abc-abc&b=abc-abc&c=abc-abc", ""},
+		{"/other?a=abc-abc-abc&b=abc&c=abc", "unusual_syntax"},
+	} {
+		if got := p.Match(Input{"GET", v.target, ""}); got != v.want {
+			t.Errorf("got %q want %q", got, v.want)
+		}
+	}
+}

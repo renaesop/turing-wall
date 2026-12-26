@@ -121,6 +121,21 @@ Each JSONL output row gives one window's `window_seconds`, exclusive Unix `end`,
 
 By default the command runs locally without model calls. The same explicit `--with-model` settings as `evaluate` apply to **every** window. Each window selects up to `--top` candidates (default five). A long trace can incur many calls. The command never starts the control service, publishes rules or sends webhooks.
 
+## Check a recorded holdout
+
+Freeze the detector, model, prompt and retry policy first. Reserve a later period or separate sites and keep each incident on one side of the split. Include normal business activity on the same routes as investigated requests. Keep status codes, arrival bursts, legitimate writes and release-related changes. Validate label quality independently of the detector.
+
+```sh
+bin/turing-wall timeline --holdout /private/traffic.jsonl \
+  --start 1798156800 --window-seconds 120 --summary
+```
+
+Use JSONL with numeric Unix `ts`, `host`, `method`, origin-form `path`, numeric `status` and optional trusted numeric `asn` and `ja4`. Provide consistent site aliases and remove sensitive data before staging. Use an aligned Unix window boundary for `--start`. Earlier rows build history only. Every row from that boundary onward requires a verified `label` of `benign` or `malicious`. The command checks the input before reviewing any windows. It drops query strings and keeps labels out of the logs and reviewer input. No timestamps, hosts or responses are synthesized. The simulated trace flags and recorded holdout flags are mutually exclusive.
+
+`--summary` works for both timeline modes. It reports first-pass totals, selected groups, failed calls at group level, completed assessments, high or very-high groups and the largest high group's trace membership. The `trace` count refers to verified malicious rows in holdout mode and recorder rows in simulated mode. The `normal` count refers to benign rows or the projected normal splits respectively. A failed tie-break has no final score. A draft failure after a completed verdict counts in both scored and failed groups. Without `--with-model` the scored denominator is empty.
+
+Report normal and trace membership at each stage separately. Compare high group counts alongside request-weighted coverage and inspect the largest groups. A mixed group exposes both classes to a group alert. Measuring false blocks requires the actual rule decisions. Omit `--summary` for the per-window evidence and timing needed to examine specific incidents.
+
 ## Evaluate a complete review window
 
 The separate `evaluate` command reads a dedicated directory of gateway JSONL or Parquet snapshots. Supply an exclusive Unix end time and include the preceding seven days if available. The command returns masked evidence and baseline readiness, without opening the live state database, sending alerts or publishing rules.

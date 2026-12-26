@@ -186,3 +186,47 @@ func TestRouteSequenceOrderAndBoundaries(t *testing.T) {
 		t.Fatal("claimed order for simultaneous or future events", b)
 	}
 }
+
+func TestFamilyHistoryStaysWithinNetwork(t *testing.T) {
+	dir := t.TempDir()
+	f, err := os.Create(filepath.Join(dir, "network.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	emit := func(at, asn int, path string, status int) {
+		fmt.Fprintf(f, `{"ts":%d,"host":"site","asn":%d,"method":"GET","path":%q,"status":%d}`+"\n", at, asn, path, status)
+	}
+	// The second network has its own activity on the same templates.
+	for _, asn := range []int{0, 64512, 64513} {
+		emit(995, asn, "/reports/a", 404)
+		emit(1000, asn, "/reports/", 200)
+		emit(1001, asn, "/reports/a", 200)
+		emit(1002, asn, "/reports/b", 200)
+	}
+	emit(992, 64513, "/reports/a", 404)
+	if err = f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err := OpenWindow(dir, 1120, false, 120)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	gs, err := s.Groups(20, nil)
+	if err != nil || len(gs) != 3 {
+		t.Fatal(err, gs)
+	}
+	for _, g := range gs {
+		want := 1
+		if g.ASN == 64513 {
+			want = 2
+		}
+		if !g.IsFamily() || g.N != 3 || g.PriorN != int64(want) || !g.ReviewOnly() {
+			t.Fatal(g)
+		}
+		ev, err := s.Evidence(g.Key)
+		if err != nil || len(ev.Sequences) != 3 || ev.Sequences[0].PriorErrors != want || !ev.Sequences[0].SuccessAfterError {
+			t.Fatal(err, ev.Sequences)
+		}
+	}
+}

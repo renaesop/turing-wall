@@ -25,13 +25,15 @@ type requestMeta struct {
 	Method string  `json:"method"`
 	Path   string  `json:"path"`
 	Status int     `json:"status"`
+	ASN    uint32  `json:"asn,omitempty"`
+	JA4    string  `json:"ja4,omitempty"`
 	normal bool
 }
 
 // Match the DuckDB partition, including busy routes that missed the shortlist.
 func (r requestMeta) reviewKey(scopes map[logs.Key]string) logs.Key {
-	k := logs.Key{Host: r.Host}
-	if len(scopes) > 0 {
+	k := logs.Key{Host: r.Host, ASN: int64(r.ASN), JA4: r.JA4}
+	if r.JA4 == "" && len(scopes) > 0 {
 		k.Scope = fmt.Sprintf("%x", sha256.Sum256([]byte(r.Method+" "+policy.Template(r.Path))))
 		k.Scope = scopes[k]
 	}
@@ -67,6 +69,12 @@ type WindowResult struct {
 }
 
 func readTrace(path string) ([]requestMeta, error) {
+	return readTimeline(path, 0)
+}
+
+// A positive cutoff selects a recorded holdout. Keep the source label
+// outside requestMeta so that it can never reach DuckDB or the reviewer.
+func readTimeline(path string, start int64) ([]requestMeta, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -76,9 +84,33 @@ func readTrace(path string) ([]requestMeta, error) {
 	sc := bufio.NewScanner(f)
 	sc.Buffer(nil, 1<<20)
 	for sc.Scan() {
-		var r requestMeta
-		if json.Unmarshal(sc.Bytes(), &r) != nil || r.TS <= 0 || r.TS > 253402300799 || r.Host == "" || r.Method == "" || r.Status < 100 || r.Status > 599 || !strings.HasPrefix(r.Path, "/") {
+		var line struct {
+			requestMeta
+			Label string `json:"label"`
+		}
+		if err := json.Unmarshal(sc.Bytes(), &line); err != nil {
 			return nil, fmt.Errorf("invalid trace metadata at row %d", len(rows)+1)
+		}
+		r := line.requestMeta
+		if r.TS <= 0 || r.TS > 253402300799 || r.Host == "" || r.Method == "" || r.Status < 100 || r.Status > 599 || !strings.HasPrefix(r.Path, "/") {
+			return nil, fmt.Errorf("invalid trace metadata at row %d", len(rows)+1)
+		}
+		if start == 0 {
+			// Keep the simulated sources on the same projection.
+			r.ASN, r.JA4 = 0, ""
+		} else {
+			if r.JA4 != "" && !safeFP.MatchString(r.JA4) {
+				return nil, fmt.Errorf("invalid fingerprint at row %d", len(rows)+1)
+			}
+			if r.TS >= float64(start) {
+				switch line.Label {
+				case "benign":
+					r.normal = true
+				case "malicious":
+				default:
+					return nil, fmt.Errorf("expected benign or malicious label at row %d", len(rows)+1)
+				}
+			}
 		}
 		r.Path, _, _ = strings.Cut(r.Path, "?")
 		rows = append(rows, r)
@@ -142,6 +174,26 @@ func Timeline(cfg Config, traceFile, normalDir, site string, emit func(WindowRes
 	rows, start, err := mix(trace, normalDir, site, width)
 	if err != nil {
 		return err
+	}
+	return replayWindows(cfg, rows, start, emit)
+}
+
+// Holdout replays traffic as recorded, with no rescheduling, synthetic
+// successes or reassignment of sites. History never enters the denominator.
+func Holdout(cfg Config, path string, start int64, emit func(WindowResult) error) error {
+	width, err := logs.WindowWidth(cfg.WindowSeconds)
+	if err != nil {
+		return err
+	}
+	if start <= 0 || start%width != 0 {
+		return errors.New("holdout start must be a positive window boundary")
+	}
+	rows, err := readTimeline(path, start)
+	if err != nil {
+		return err
+	}
+	if rows[len(rows)-1].TS < float64(start) {
+		return errors.New("no held-out requests")
 	}
 	return replayWindows(cfg, rows, start, emit)
 }

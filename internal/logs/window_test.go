@@ -93,3 +93,65 @@ func TestPartitionHistoryAndIdentity(t *testing.T) {
 		}
 	}
 }
+
+// Ordinary 404s should not send an entire diverse site to review, even
+// with a shared network or fingerprint. A substantial change must surface.
+func TestDiversityRequiresCorroboration(t *testing.T) {
+	const start = 10 * Day
+	for _, identity := range []string{`"asn":0`, `"asn":64512`, `"asn":64512,"ja4":"browser"`} {
+		var rows strings.Builder
+		for _, site := range []string{"steady", "errors", "redirects", "burst", "routine-errors"} {
+			for day := 0; day <= 3; day++ {
+				n := 100
+				if day > 0 {
+					// All 20 routes are established, but only three were
+					// active in each corresponding time slot.
+					n = 20
+				}
+				for i := range n {
+					at := start - day*Day + i
+					if day > 0 && i >= 3 {
+						at += 600
+					}
+					status := 200
+					switch {
+					case site == "routine-errors" && i%3 == 0:
+						status = 404
+					case day == 0 && site == "errors" && i%5 == 0:
+						status = 404
+					case day == 0 && site == "steady" && i%25 == 0:
+						status = 404
+					case day == 0 && site == "redirects":
+						status = 302
+					case day == 0 && site == "burst":
+						at = start
+					}
+					fmt.Fprintf(&rows, `{"ts":%d,"host":%q,"method":"GET","path":"/p%d","status":%d,%s}`+"\n", at, site, i%20, status, identity)
+				}
+			}
+		}
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "rows.jsonl"), []byte(rows.String()), 0600); err != nil {
+			t.Fatal(err)
+		}
+		s, err := OpenWindow(dir, start+120, false, 120)
+		if err != nil {
+			t.Fatal(err)
+		}
+		gs, err := s.Groups(20, nil)
+		s.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		seen := map[string]bool{}
+		for _, g := range gs {
+			seen[g.Host] = true
+			if g.Host == "errors" && (!g.ExcessErrors || g.FailureRate < 0.19) {
+				t.Fatal("missing evidence", g)
+			}
+		}
+		if len(seen) != 2 || !seen["errors"] || !seen["burst"] {
+			t.Fatalf("%s: unexpected candidates %v", identity, gs)
+		}
+	}
+}

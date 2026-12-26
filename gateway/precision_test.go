@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"bytes"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	defaults "github.com/corazawaf/coraza-coreruleset/coraza/v3"
 	crs "github.com/corazawaf/coraza-coreruleset/crs/v4"
 	"github.com/corazawaf/coraza/v3"
+	"github.com/corazawaf/coraza/v3/experimental/plugins/plugintypes"
 	"github.com/jcchavezs/mergefs"
 	"github.com/renaesop/turing-wall/internal/requestprofile"
 )
@@ -24,7 +26,9 @@ func TestCalibratedSignals(t *testing.T) {
 	for i := range 1000 {
 		target := "/catalog/page"
 		if i < 10 {
-			target = "/catalog/list.dat"
+			target = fmt.Sprintf("/catalog/list%d.dat", i)
+		} else if i < 100 {
+			target = "/catalog/repeated.ini"
 		}
 		if err = trainer.Observe(requestprofile.Input{Method: "GET", Target: target}); err != nil {
 			t.Fatal(err)
@@ -52,6 +56,24 @@ func TestCalibratedSignals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Legacy profiles retain structure checks, but their repeated votes
+	// cannot be used for a new precision exception.
+	legacy := filepath.Join(t.TempDir(), "legacy.profile")
+	p.Version = 2
+	var old bytes.Buffer
+	if err := p.Write(&old); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacy, old.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newProfileRule(plugintypes.OperatorOptions{Arguments: "precision " + legacy}); err == nil {
+		t.Fatal("legacy calibration accepted")
+	}
+	if _, err := newProfileRule(plugintypes.OperatorOptions{Arguments: "enforce " + legacy}); err != nil {
+		t.Fatal(err)
+	}
+
 	for _, mode := range []string{"enforce", "precision", "shadow"} {
 		conf := strings.NewReplacer("{$TW_PROFILE_MODE:shadow}", mode, "{$TW_PROFILE_FILE:off}", file, "{$TW_FORM_CHARSET:utf-8}", "utf-8", "{$TW_ALLOW_PUT:0}", "0").Replace(strings.Split(string(raw), string(rune(96)))[1])
 		waf, err := coraza.NewWAF(coraza.NewWAFConfig().WithRootFS(mergefs.Merge(crs.FS, defaults.FS)).WithDirectives(conf))
@@ -64,6 +86,8 @@ func TestCalibratedSignals(t *testing.T) {
 		}{
 			{"GET", "/catalog/list.dat", mode != "precision"},
 			{"GET", "/catalog/list.ini", true},
+			{"GET", "/catalog/repeated.ini", true},
+			{"HEAD", "/catalog/list.dat", true},
 			{"DELETE", "/catalog/list.dat", true},
 			{"GET", "/bad%zz.dat", true},
 			{"GET", "/catalog/list.dat?x=%FF", true},

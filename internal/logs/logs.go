@@ -57,6 +57,10 @@ type Group struct {
 	RouteTotal                                       int64   `json:"route_total"`
 	BaseErr                                          float64 `json:"base_err"`
 	Scan, Spread, Mismatch                           bool
+	FailureRate                                      float64 `json:"failure_rate"`
+	BaseFailureRate                                  float64 `json:"base_failure_rate"`
+	ExcessErrors                                     bool    `json:"excess_errors"`
+	ExcessLinked                                     bool    `json:"excess_linked"`
 	Endpoint                                         string
 }
 

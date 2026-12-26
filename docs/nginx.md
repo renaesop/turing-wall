@@ -20,7 +20,7 @@ make test
 make nginx-smoke
 ```
 
-The smoke test validates the snippets with `nginx -t`, runs an isolated NGINX process on a temporary Unix socket and starts a local test origin. It checks JSON ingestion and DuckDB replay, spoofed headers, body and query exclusion, rule withdrawal, missing and slow sockets, origin status codes and socket permissions. It uses a synthetic ASN and test rules. No API key, installed service, live server configuration or production origin is needed.
+The smoke test validates the snippets with `nginx -t`, runs an isolated NGINX process on a temporary Unix socket and starts a local test origin. It checks JSON ingestion and DuckDB replay, spoofed headers, body and query exclusion, rule withdrawal, missing and slow sockets, origin status codes and socket permissions. It runs once with the unmodified unknown identity defaults and once with a trusted synthetic ASN. Each test checks the HTTP result and origin request count independently across several paths and methods. Use independently labeled traffic to evaluate detection accuracy. No API key, installed service, live server configuration or production origin is needed.
 
 ## 1. Observe a JSON access log
 

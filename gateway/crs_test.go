@@ -117,7 +117,9 @@ func TestProfileRuleAfterCRS(t *testing.T) {
 		for _, tc := range []struct {
 			body string
 			flag bool
-		}{{"quantity=11", false}, {"quantity=two", true}, {"unknown=11", true}} {
+		}{{"quantity=11", false}, {"quantity=two", true}, {"unknown=11", true},
+			{"quantity=12&lang=en", false}, {"quantity=two&lang=en", true},
+			{"quantity=10&quantity=20", true}, {"quantity=12&new=x&test=y", true}} {
 			tx := waf.NewTransaction()
 			tx.ProcessConnection("192.0.2.1", 4567, "192.0.2.2", 443)
 			tx.ProcessURI("/cart", "POST", "HTTP/1.1")
