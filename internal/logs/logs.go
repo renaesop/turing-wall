@@ -100,9 +100,10 @@ type Peer struct {
 	N             int
 }
 type Evidence struct {
-	Paths    []PathCount
-	Statuses map[int]int
-	Peers    []Peer
+	Sequences []RouteSequence
+	Paths     []PathCount
+	Statuses  map[int]int
+	Peers     []Peer
 }
 type Replay struct {
 	History, Cluster int64
@@ -332,6 +333,12 @@ func (s *Snapshot) Evidence(k Key) (ev Evidence, err error) {
 	ev.Statuses = map[int]int{}
 	for _, r := range counts {
 		ev.Statuses[r.Status] = r.N
+	}
+	if strings.HasPrefix(k.Scope, FamilyPrefix) {
+		ev.Sequences, err = s.sequences(k)
+		if err != nil {
+			return ev, err
+		}
 	}
 	ev.Peers, err = query[Peer](s, `SELECT client_ip,country,ja4h,count(*) n`+where+`GROUP BY client_ip,country,ja4h ORDER BY n DESC LIMIT 4`, args...)
 	return

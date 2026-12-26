@@ -62,6 +62,8 @@ Recurring patterns include three combined errors, a route with reads and writes 
 
 For the related-request error check, require three errors and three routes in the current group, or at least five requests across three routes with two client errors and a peak of three per second. A zero baseline can reflect missing history. The console shows prior counts separately from current activity and records the reasoning behind each model score.
 
+For a directory pattern or a family with both mixed methods and mixed response classes on its templates, inspect **Route order**. The console shows up to four active templates. Each row separates prior and current reads, writes and errors. The order flags require strictly increasing timestamps. They establish that two observations occurred in sequence. They cannot establish that one actor caused both. Reviewers receive masked aliases and relative times within the existing 2 KiB evidence budget.
+
 **Review only.** Groups admitted solely through these signals, route families and isolated successes can never draft a rule, challenge or block. High confidence retains its strict threshold and the usual ranking and `TOP_N` limit apply. A small request series can still miss the shortlist. Monitor reviewer cost and latency when shortening windows.
 
 ### Confidence and review

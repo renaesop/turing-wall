@@ -105,3 +105,17 @@ func TestCompactSummaryRetainsRouteHistory(t *testing.T) {
 		}
 	}
 }
+
+func TestSequenceBudgetAndPrivacy(t *testing.T) {
+	g := logs.Group{Key: logs.Key{Host: testHost, Scope: logs.FamilyPrefix + "opaque"}, MixedPaths: 1, MixedStatusPaths: 1}
+	ev := logs.Evidence{Sequences: []logs.RouteSequence{
+		{Path: "/hidden-tenant/42?key=credential", FirstOffset: -44, LastOffset: 2, PriorReads: 1, Writes: 1, ReadBeforeWrite: true},
+		{Path: strings.Repeat("/api", 2048)},
+	}}
+	summary, _ := summarize(g, ev, logs.Profile{}, policy.NewMapping())
+	var msg struct{ Sequence [][]any }
+	must(t, json.Unmarshal([]byte(summary), &msg))
+	if len(summary) > 2048 || len(msg.Sequence) != 1 || strings.Contains(summary, "hidden-tenant") || strings.Contains(summary, "credential") || strings.Contains(summary, "opaque") {
+		t.Fatal("unbounded or sensitive sequence evidence")
+	}
+}

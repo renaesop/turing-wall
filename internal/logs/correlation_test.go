@@ -143,3 +143,46 @@ func TestConcentratedRouteThreshold(t *testing.T) {
 		}
 	}
 }
+
+func TestRouteSequenceOrderAndBoundaries(t *testing.T) {
+	dir := t.TempDir()
+	f, err := os.Create(filepath.Join(dir, "log.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	emit := func(at int, method, path string, status int) {
+		fmt.Fprintf(f, `{"ts":%d,"host":"site","method":%q,"path":%q,"status":%d}`+"\n", 1000+at, method, path, status)
+	}
+	emit(-601, "POST", "/reports/a", 500)
+	emit(-600, "GET", "/reports/a", 404)
+	emit(0, "GET", "/reports/", 200)
+	emit(3, "POST", "/reports/a", 200)
+	emit(4, "GET", "/reports/a", 200)
+	emit(8, "GET", "/reports/b", 404)
+	emit(8, "POST", "/reports/b", 200)
+	emit(120, "GET", "/reports/b", 200)
+	if err = f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err := OpenWindow(dir, 1120, false, 120)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	gs, err := s.Groups(20, nil)
+	if err != nil || len(gs) != 1 || !gs[0].ShowSequence() {
+		t.Fatal(gs, err)
+	}
+	ev, err := s.Evidence(gs[0].Key)
+	if err != nil || len(ev.Sequences) != 3 {
+		t.Fatal(ev, err)
+	}
+	a := ev.Sequences[0]
+	if a.Path != "/reports/a" || a.FirstOffset != -600 || a.LastOffset != 4 || a.PriorReads != 1 || a.PriorErrors != 1 || a.PriorWrites != 0 || a.Reads != 1 || a.Writes != 1 || !a.ReadBeforeWrite || !a.WriteBeforeRead || !a.SuccessAfterError {
+		t.Fatal(a)
+	}
+	b := ev.Sequences[1]
+	if b.Path != "/reports/b" || b.ReadBeforeWrite || b.WriteBeforeRead || b.SuccessAfterError || b.LastOffset != 8 {
+		t.Fatal("claimed order for simultaneous or future events", b)
+	}
+}

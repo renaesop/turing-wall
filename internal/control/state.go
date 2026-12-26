@@ -41,6 +41,7 @@ type Event struct {
 	ReviewMS                                                 int64
 	Group                                                    logs.Group
 	Paths                                                    []logs.PathCount
+	Sequences                                                []logs.RouteSequence `json:",omitempty"`
 	Assessment                                               *Assessment
 	Arbitration                                              *float64
 	ArbiterReason                                            string

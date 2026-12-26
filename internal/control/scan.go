@@ -23,6 +23,9 @@ func (c *Control) analyze(s TrafficWindow, end int64, p logs.Profile, g logs.Gro
 	summary, routes := summarize(g, ev, p, m)
 	hash := sha256.Sum256([]byte(fmt.Sprint(end, tag(g.Key))))
 	e := Event{ID: fmt.Sprintf("%x", hash[:10]), TS: end, Group: g, Summary: summary, Paths: ev.Paths, Status: "alert", Reason: "Statistical alert. No reviewer configured."}
+	if g.ShowSequence() {
+		e.Sequences = ev.Sequences
+	}
 	// Treat broad growth as observation-only when every dominant spike
 	// tracks its site's growth. Keep concentrated bursts and errors visible.
 	if g.Proportional && g.Successful && g.Volume*2 < g.N && !g.Scan && !g.Spread && !g.Mismatch && c.ready(p, g.Host, end) {

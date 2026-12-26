@@ -54,6 +54,11 @@
 <p>Current window · {{.Group.N}} requests · {{.Group.Writes}} writes · {{.Group.ClientErrors}} client errors · {{.Group.ServerErrors}} server errors</p>
 {{if .Group.PriorN}}<p>Previous ten minutes · {{.Group.PriorN}} requests over {{.Group.PriorWindows}} time slots · {{.Group.PriorPaths}} routes · {{.Group.PriorWrites}} writes · {{.Group.Prior4xx}} client errors · {{.Group.Prior5xx}} server errors</p>{{end}}
 <p>Across both periods · {{.Group.MixedPaths}} routes with reads and writes · {{.Group.MixedStatusPaths}} routes with successes and errors</p>
+{{with .Sequences}}<h3>Route order</h3>
+<small>Times are seconds from the current window start. The same template can cover several clients or objects. Tied timestamps establish no order.</small>
+{{range .}}<div class="row"><div>{{.Path}}<small>Prior · {{.PriorReads}} reads · {{.PriorWrites}} writes · {{.PriorErrors}} errors</small>
+<small>Current · {{.Reads}} reads · {{.Writes}} writes · {{.Errors}} errors</small>
+<small>{{if .ReadBeforeWrite}}Read before write. {{end}}{{if .WriteBeforeRead}}Write before read. {{end}}{{if .SuccessAfterError}}Success after error.{{end}}</small></div><time>{{.FirstOffset}} to {{.LastOffset}} s</time></div>{{end}}{{end}}
 {{if .Group.DirectoryWalk}}<p>A directory path returned a success response. Other paths under the same first segment and at least one error were observed.</p>{{end}}
 <small>Broader site and identity context · {{.Group.NeighboringErrors}} routes with client errors · {{.Group.NeighboringFaults}} server errors. Other clients may contribute. Only current requests count toward this event.</small>
 {{end}}
