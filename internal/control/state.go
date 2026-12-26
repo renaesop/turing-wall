@@ -36,6 +36,7 @@ type Control struct {
 }
 
 type Event struct {
+	Earlier                                                  *logs.FamilyHistory `json:",omitempty"`
 	ModelFailed                                              bool
 	ID, Status, Reason, Summary, Expression, Red, Ops, Draft string
 	TS                                                       int64

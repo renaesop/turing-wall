@@ -41,7 +41,7 @@
 <section><h2>Audit log</h2>{{range .Audit}}<div class="row"><div>{{.Operation}}<small>{{.Target}}</small></div><time>{{stamp .TS}}</time></div>{{else}}<div class="empty">No actions yet</div>{{end}}</section></div>
 {{else if eq .Page "triage"}}
 <div class="triage"><section><h2>Events · {{len .Events}}</h2>
-{{range .Events}}<a class="row {{if and $.Current (eq .ID $.Current.ID)}}focus{{end}}" href="/triage?id={{.ID}}"><div>{{.Group.Host}}<small>{{stamp .TS}} · {{.Group.N}} requests</small></div><em>{{.Status}}</em></a>{{else}}<div class="empty">No events</div>{{end}}</section>
+{{range .Events}}<a class="row {{if and $.Current (eq .ID $.Current.ID)}}focus{{end}}" href="/triage?id={{.ID}}"><div>{{.Group.Host}}<small>{{stamp .TS}} · {{.Group.N}} requests</small></div><em>{{if .LinkedWriteReview}}Inspect writes{{else}}{{.Status}}{{end}}</em></a>{{else}}<div class="empty">No events</div>{{end}}</section>
 <section>{{with .Current}}<div class="between"><h2>{{.Group.Host}}</h2><span class="tag">{{.Status}}</span></div>
 <p>{{.Reason}} · AS{{.Group.ASN}} · {{.Group.IPs}} IPs · {{pct .Group.Err}} returned 403 or 404</p>
 <code>{{or .Group.JA4 "No JA4 available"}}</code>
@@ -49,11 +49,19 @@
 {{if .Group.WindowSeconds}}<p>{{.Group.WindowSeconds}} s window · {{.Group.Active}} active seconds · {{.Group.Peak}} req/s peak · {{.Group.DistinctRoutes}} routes · {{.Group.ClientErrors}} client errors · {{.Group.DailyPeak}} requests at most in the seven matching slots</p>{{end}}
 {{if eq .Group.Scope "established"}}<p>Established routes seen on at least three prior days</p>{{else if .Group.IsFamily}}<p>Related paths sharing a first segment · client identity unavailable</p>{{else if eq .Group.Scope "isolated"}}<p>Isolated successful requests on new routes</p>{{else if .Group.Scope}}<p>Grouped by method and route · {{.Group.HistoryCount}} requests across {{.Group.DaysSeen}} of the previous seven days · {{.Group.RecentCount}} in the last ten minutes</p>{{end}}
 {{if .Group.Compact}}<p>The reviewers received the concentrated route and its own history. Nearby activity below is for local inspection only.</p>{{end}}
-{{if or .Group.PriorN .Group.Cluster .Group.Recurring}}
+{{if or .Group.PriorN .Group.Cluster .Group.Recurring .Group.HasProgression .Earlier}}
 <h3>Linked activity</h3>
 <p>Current window · {{.Group.N}} requests · {{.Group.Writes}} writes · {{.Group.ClientErrors}} client errors · {{.Group.ServerErrors}} server errors</p>
+{{with .Earlier}}<p>Same family, 60 to 10 minutes before this window · {{.Requests}} requests on {{.Routes}} routes · {{.Successes}} successes · {{.Writes}} writes · {{.Failures}} errors on {{.FailedRoutes}} routes across {{.ErrorWindows}} slots</p>
+<small>Context only. These earlier requests do not count toward selection or replay coverage.</small>{{end}}
 {{if .Group.PriorN}}<p>Previous ten minutes · {{.Group.PriorN}} requests over {{.Group.PriorWindows}} time slots · {{.Group.PriorPaths}} routes · {{.Group.PriorWrites}} writes · {{.Group.Prior4xx}} client errors · {{.Group.Prior5xx}} server errors</p>{{end}}
 <p>Across both periods · {{.Group.MixedPaths}} routes with reads and writes · {{.Group.MixedStatusPaths}} routes with successes and errors</p>
+{{if or .Group.ResumedPaths .Group.WritesAfterFailedRead .Group.WritesAfterParentDenial}}
+<h3>Ordered evidence</h3>
+<p>{{.Group.ResumedPaths}} templates with an error followed by a current 2xx · {{.Group.DeniedThenOK}} after a 401 or 403 · {{.Group.PriorFailureWindows}} prior slots with errors at most on one template</p>
+<p>Successful writes across both periods · {{.Group.WritesAfterFailedRead}} after a failed read on that template · {{.Group.WritesAfterParentDenial}} after a 401 or 403 on its parent directory · {{.Group.CurrentLinkedWrites}} in the current window after both</p>
+<small>Counts overlap. A 2xx response does not establish a state change. Tied timestamps establish no order.</small>
+{{end}}
 {{with .Sequences}}<h3>Route order</h3>
 <small>Times are seconds from the current window start. The same template can cover several clients or objects. Tied timestamps establish no order.</small>
 {{range .}}<div class="row"><div>{{.Path}}<small>Prior · {{.PriorReads}} reads · {{.PriorWrites}} writes · {{.PriorErrors}} errors</small>

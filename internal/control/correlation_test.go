@@ -119,3 +119,56 @@ func TestSequenceBudgetAndPrivacy(t *testing.T) {
 		t.Fatal("unbounded or sensitive sequence evidence")
 	}
 }
+
+func TestOrderedReviewIsAdvisory(t *testing.T) {
+	for _, g := range []logs.Group{
+		{DeniedThenOK: 1, ResumedPaths: 1},
+		{CurrentLinkedWrites: 3, WritesAfterFailedRead: 3, WritesAfterParentDenial: 3},
+		{PriorFailureWindows: 2, Prior4xx: 1, Prior5xx: 1, ResumedPaths: 1},
+	} {
+		g.Standard, g.Scan, g.Spread = true, true, true
+		e := Event{Assessment: &Assessment{.99, .01}, Confidence: .99, Group: g}
+		if !g.ReviewOnly() || e.CanChallenge() || e.StrongEvidence() {
+			t.Fatal("ordered review allowed enforcement", g)
+		}
+		threat, benign, judge := reviewTasks(g)
+		for _, task := range []string{threat, benign, judge} {
+			if !strings.Contains(task, "includes current requests") || !strings.Contains(task, "Manual investigation only") {
+				t.Fatal("inconsistent scope for advisory assessment")
+			}
+		}
+		summary, _ := summarize(g, logs.Evidence{}, logs.Profile{}, policy.NewMapping())
+		var evidence struct{ Ordered map[string]int64 }
+		must(t, json.Unmarshal([]byte(summary), &evidence))
+		if len(summary) > 2048 || evidence.Ordered == nil || evidence.Ordered["current_write_2xx_after_both"] != g.CurrentLinkedWrites || evidence.Ordered["paths_401_403_then_current_2xx"] != g.DeniedThenOK || evidence.Ordered["max_prior_failure_windows_per_path"] != g.PriorFailureWindows {
+			t.Fatal(summary)
+		}
+	}
+	ordinary := logs.Group{Standard: true, ResumedPaths: 1, PriorFailureWindows: 1}
+	threat, benign, judge := reviewTasks(ordinary)
+	if ordinary.ReviewOnly() || !strings.Contains(threat, "dominating") || !strings.Contains(benign, "dominating") || !strings.Contains(judge, "dominant") {
+		t.Fatal("a routine retry changed the enforcement question")
+	}
+}
+
+func TestLinkedWriteReviewWithoutModel(t *testing.T) {
+	const start = 10 * logs.Day
+	rows := []requestMeta{
+		{TS: start - 830, Host: testHost, Path: "/notes/old", Method: "GET", Status: 403},
+		{TS: start, Host: testHost, Path: "/notes/", Method: "GET", Status: 401},
+		{TS: start + 1, Host: testHost, Path: "/notes/a", Method: "GET", Status: 404},
+	}
+	for i := 0; i < 3; i++ {
+		rows = append(rows, requestMeta{TS: start + float64(2+i), Host: testHost, Path: "/notes/a", Method: "PUT", Status: 201})
+	}
+	must(t, replayWindows(Config{Top: 5, Days: 7, Min: 5, WindowSeconds: 120}, rows, start, func(w WindowResult) error {
+		if len(w.Candidates) != 1 {
+			t.Fatal(w)
+		}
+		c := w.Candidates[0]
+		if !c.LinkedWriteReview || c.Status != "needs_review" || c.Confidence != nil || c.Band != "unrated" || !strings.Contains(c.Reason, "3 successful writes") || !strings.Contains(string(c.Evidence), "family_60_to_10_minutes_ago") || strings.Contains(string(c.Evidence), "/notes/old") {
+			t.Fatal(c)
+		}
+		return nil
+	}))
+}

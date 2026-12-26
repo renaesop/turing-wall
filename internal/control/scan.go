@@ -16,6 +16,21 @@ import (
 // The live scanner and isolated evaluation share the same evidence,
 // model and replay path. Decisions and persistence belong to the caller.
 func (c *Control) analyze(s TrafficWindow, end int64, p logs.Profile, g logs.Group, m *policy.Mapping) (Event, error) {
+	event, err := c.assess(s, end, p, g, m)
+	// Keep this local signal visible even when review is unavailable. It
+	// changes the queue label only, never the model score or its authority.
+	if err == nil && event.LinkedWriteReview() {
+		event.Status = "needs_review"
+		event.Reason = fmt.Sprintf("%d successful writes after both a failed read and a parent denial. %s", g.CurrentLinkedWrites, event.Reason)
+	}
+	return event, err
+}
+
+func (e Event) LinkedWriteReview() bool {
+	return e.Group.IsFamily() && e.Group.CurrentLinkedWrites > 0
+}
+
+func (c *Control) assess(s TrafficWindow, end int64, p logs.Profile, g logs.Group, m *policy.Mapping) (Event, error) {
 	ev, err := s.Evidence(g.Key)
 	if err != nil {
 		return Event{}, err
@@ -23,6 +38,7 @@ func (c *Control) analyze(s TrafficWindow, end int64, p logs.Profile, g logs.Gro
 	summary, routes := summarize(g, ev, p, m)
 	hash := sha256.Sum256([]byte(fmt.Sprint(end, tag(g.Key))))
 	e := Event{ID: fmt.Sprintf("%x", hash[:10]), TS: end, Group: g, Summary: summary, Paths: ev.Paths, Status: "alert", Reason: "Statistical alert. No reviewer configured."}
+	e.Earlier = ev.Earlier
 	if g.ShowSequence() {
 		e.Sequences = ev.Sequences
 	}

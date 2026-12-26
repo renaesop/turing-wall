@@ -12,22 +12,23 @@ import (
 // Observation deliberately excludes internal IDs, raw routes, model prose,
 // restored expressions and any action that could be submitted for approval.
 type Observation struct {
-	key         logs.Key
-	scopes      map[logs.Key]string
-	Arbitration *float64        `json:"arbitration,omitempty"`
-	Status      string          `json:"status"`
-	Band        string          `json:"band"`
-	Assessment  *Assessment     `json:"assessment,omitempty"`
-	Disputed    bool            `json:"disputed,omitempty"`
-	ModelFailed bool            `json:"model_failed,omitempty"`
-	ReviewMS    int64           `json:"review_ms,omitempty"`
-	AnalysisMS  int64           `json:"analysis_ms"`
-	ReadyMS     int64           `json:"ready_ms"`
-	Evidence    json.RawMessage `json:"evidence"`
-	Reason      string          `json:"reason"`
-	Baseline    bool            `json:"baseline_ready"`
-	Confidence  *float64        `json:"confidence,omitempty"`
-	Replay      *logs.Replay    `json:"replay,omitempty"`
+	key               logs.Key
+	scopes            map[logs.Key]string
+	Arbitration       *float64        `json:"arbitration,omitempty"`
+	Status            string          `json:"status"`
+	Band              string          `json:"band"`
+	Assessment        *Assessment     `json:"assessment,omitempty"`
+	LinkedWriteReview bool            `json:"linked_write_review,omitempty"`
+	Disputed          bool            `json:"disputed,omitempty"`
+	ModelFailed       bool            `json:"model_failed,omitempty"`
+	ReviewMS          int64           `json:"review_ms,omitempty"`
+	AnalysisMS        int64           `json:"analysis_ms"`
+	ReadyMS           int64           `json:"ready_ms"`
+	Evidence          json.RawMessage `json:"evidence"`
+	Reason            string          `json:"reason"`
+	Baseline          bool            `json:"baseline_ready"`
+	Confidence        *float64        `json:"confidence,omitempty"`
+	Replay            *logs.Replay    `json:"replay,omitempty"`
 }
 
 func Evaluate(cfg Config, end int64) ([]Observation, error) {
@@ -73,7 +74,8 @@ func Evaluate(cfg Config, end int64) ([]Observation, error) {
 			return nil, err
 		}
 		one := Observation{
-			key: g.Key, scopes: scopes, Arbitration: event.Arbitration, Status: event.Status, Band: event.Band(), Disputed: event.Disputed(), Assessment: event.Assessment, ModelFailed: event.ModelFailed,
+			LinkedWriteReview: event.LinkedWriteReview(),
+			key:               g.Key, scopes: scopes, Arbitration: event.Arbitration, Status: event.Status, Band: event.Band(), Disputed: event.Disputed(), Assessment: event.Assessment, ModelFailed: event.ModelFailed,
 			ReviewMS: event.ReviewMS, AnalysisMS: time.Since(analysis).Milliseconds(), ReadyMS: time.Since(start).Milliseconds(),
 			Evidence: json.RawMessage(event.Summary), Reason: event.Reason, Baseline: c.ready(p, g.Host, end), Replay: event.Replay}
 		if one.Band != "unrated" {

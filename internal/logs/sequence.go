@@ -49,3 +49,34 @@ func (s *Snapshot) sequences(k Key) ([]RouteSequence, error) {
  ORDER BY (read_before_write OR write_before_read) DESC, success_after_error DESC,
     count(*) FILTER(WHERE live) DESC, path_template LIMIT 4`, k.Host, k.ASN, k.Scope, k.Host, k.ASN, cutoff-Lookback, k.Scope, cutoff, cutoff)
 }
+
+// FamilyHistory is context for a shortlisted family only. It cannot change
+// selection, replay denominators, the current counts or the linked rate.
+type FamilyHistory struct {
+	Requests     int `json:"requests"`
+	Routes       int `json:"routes"`
+	Successes    int `json:"2xx"`
+	Failures     int `json:"errors"`
+	FailedRoutes int `json:"routes_with_errors"`
+	ErrorWindows int `json:"windows_with_errors"`
+	Writes       int `json:"writes"`
+}
+
+func (s *Snapshot) earlierFamily(k Key) (*FamilyHistory, error) {
+	cutoff := s.End - s.width
+	var h FamilyHistory
+	err := s.db.QueryRow(`
+	SELECT count(*),count(DISTINCT path_template),
+	 count(*) FILTER(WHERE status BETWEEN 200 AND 299),
+	 count(*) FILTER(WHERE status>=400),
+	 count(DISTINCT path_template) FILTER(WHERE status>=400),
+	 count(DISTINCT floor((ts-?)/?)) FILTER(WHERE status>=400),
+	 count(*) FILTER(WHERE method IN ('POST','PUT','PATCH','DELETE'))
+	FROM history WHERE host=? AND asn=? AND ja4='' AND NOT "release"
+	AND ts>=? AND ts<? AND '`+FamilyPrefix+`'||sha256(split_part(path_template,'/',2))=?`,
+		cutoff, s.width, k.Host, k.ASN, cutoff-3600, cutoff-Lookback, k.Scope).Scan(&h.Requests, &h.Routes, &h.Successes, &h.Failures, &h.FailedRoutes, &h.ErrorWindows, &h.Writes)
+	if err != nil || h.Requests == 0 {
+		return nil, err
+	}
+	return &h, nil
+}

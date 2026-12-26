@@ -47,6 +47,12 @@ type Group struct {
 	PriorPaths                                       int64 `json:"prior_paths"`
 	MixedPaths                                       int64 `json:"mixed_paths"`
 	MixedStatusPaths                                 int64 `json:"recovered_paths"`
+	ResumedPaths                                     int64 `json:"resumed_paths"`
+	DeniedThenOK                                     int64 `json:"denied_then_ok"`
+	PriorFailureWindows                              int64 `json:"prior_failure_windows"`
+	WritesAfterFailedRead                            int64 `json:"writes_after_failed_read"`
+	WritesAfterParentDenial                          int64 `json:"writes_after_parent_denial"`
+	CurrentLinkedWrites                              int64 `json:"current_linked_writes"`
 	DirectoryWalk                                    bool  `json:"directory_walk"`
 	Standard, Recurring, Cluster, Compact            bool
 	Normal                                           float64
@@ -66,10 +72,17 @@ type Group struct {
 
 func (g Group) IsFamily() bool { return strings.HasPrefix(g.Scope, FamilyPrefix) }
 
+// HasProgression identifies ordered evidence for analyst review. A status
+// change by itself is common, particularly with shared route templates.
+func (g Group) HasProgression() bool {
+	return !g.Compact && (g.CurrentLinkedWrites > 0 || g.DeniedThenOK > 0 ||
+		(g.ResumedPaths > 0 && g.PriorFailureWindows >= 2 && g.Prior4xx > 0 && g.Prior5xx > 0))
+}
+
 // ReviewOnly excludes signals without independent, current-window evidence
 // and groups whose new partition is intended only for investigation.
 func (g Group) ReviewOnly() bool {
-	return (!g.Standard && (g.Recurring || g.Cluster)) || g.IsFamily() || g.Scope == Isolated
+	return g.HasProgression() || (!g.Standard && (g.Recurring || g.Cluster)) || g.IsFamily() || g.Scope == Isolated
 }
 
 type Site struct {
@@ -104,6 +117,7 @@ type Peer struct {
 	N             int
 }
 type Evidence struct {
+	Earlier   *FamilyHistory
 	Sequences []RouteSequence
 	Paths     []PathCount
 	Statuses  map[int]int
@@ -339,6 +353,10 @@ func (s *Snapshot) Evidence(k Key) (ev Evidence, err error) {
 		ev.Statuses[r.Status] = r.N
 	}
 	if strings.HasPrefix(k.Scope, FamilyPrefix) {
+		ev.Earlier, err = s.earlierFamily(k)
+		if err != nil {
+			return ev, err
+		}
 		ev.Sequences, err = s.sequences(k)
 		if err != nil {
 			return ev, err

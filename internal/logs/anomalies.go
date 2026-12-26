@@ -154,16 +154,41 @@ samples AS (
        count(*) FILTER(WHERE method IN ('POST','PUT','PATCH','DELETE')) prior_writes,
        count(DISTINCT path_template) prior_paths
     FROM linked CROSS JOIN params GROUP BY host,ja4,asn,scope
-), transitions AS (
-    SELECT host,ja4,asn,scope,count(*) FILTER(WHERE failures AND successes) recovered_paths,
-      count(*) FILTER(WHERE reads AND writes) mixed_paths
-    FROM (SELECT host,ja4,asn,scope,path_template,
-       bool_or(status>=400) failures,bool_or(status BETWEEN 200 AND 299) successes,
+), activity AS (
+    SELECT host,ja4,asn,scope,path_template,ts,status,method FROM linked
+    UNION ALL
+    SELECT host,ja4,asn,scope,path_template,ts,status,method FROM review_window
+), milestones AS (
+    -- Aggregate first. Joining individual requests would multiply evidence.
+    SELECT host,ja4,asn,scope,path_template,
+       min(ts) FILTER(WHERE status>=400) failed,
+       min(ts) FILTER(WHERE status IN (401,403)) denied,
+       min(ts) FILTER(WHERE status>=400 AND method IN ('GET','HEAD')) failed_read,
+       max(ts) FILTER(WHERE status BETWEEN 200 AND 299) succeeded,
+       count(DISTINCT floor((ts-cutoff)/width)) FILTER(WHERE ts<cutoff AND status>=400) failure_windows,
        bool_or(method IN ('GET','HEAD')) reads,bool_or(method IN ('POST','PUT','PATCH','DELETE')) writes
-       FROM (SELECT host,ja4,asn,scope,path_template,status,method FROM linked UNION ALL
-             SELECT host,ja4,asn,scope,path_template,status,method FROM review_window)
-       GROUP BY host,ja4,asn,scope,path_template)
-    GROUP BY host,ja4,asn,scope
+    FROM activity CROSS JOIN params GROUP BY host,ja4,asn,scope,path_template
+), transitions AS (
+    SELECT host,ja4,asn,scope,count(*) FILTER(WHERE failed IS NOT NULL AND succeeded IS NOT NULL) recovered_paths,
+      count(*) FILTER(WHERE reads AND writes) mixed_paths,
+      count(*) FILTER(WHERE failed<succeeded AND succeeded>=cutoff) resumed_paths,
+      count(*) FILTER(WHERE denied<succeeded AND succeeded>=cutoff) denied_then_ok,
+      max(failure_windows) prior_failure_windows,count(*)=1 single_template
+    FROM milestones CROSS JOIN params GROUP BY host,ja4,asn,scope
+), followups AS (
+    -- Link a child only to its immediate, non-root directory. Ties have no order.
+    SELECT a.host,a.ja4,a.asn,a.scope,
+       count(*) FILTER(WHERE a.ts>m.failed_read) writes_after_failed_read,
+       count(*) FILTER(WHERE a.ts>parent.denied) writes_after_parent_denial,
+       count(*) FILTER(WHERE a.ts>parent.denied AND a.ts>m.failed_read AND a.ts>=cutoff) current_linked_writes
+    FROM activity a JOIN milestones m USING(host,ja4,asn,scope,path_template)
+    LEFT JOIN milestones parent ON a.host=parent.host AND a.ja4=parent.ja4 AND a.asn=parent.asn
+       AND a.scope=parent.scope AND parent.path_template<>'/'
+       AND parent.path_template=regexp_replace(a.path_template,'[^/]+$','')
+       AND parent.path_template<>a.path_template
+    CROSS JOIN params
+    WHERE a.method IN ('POST','PUT','PATCH','DELETE') AND a.status BETWEEN 200 AND 299
+    GROUP BY a.host,a.ja4,a.asn,a.scope
 ), scored AS (
 SELECT s.*,p.path_template AS endpoint,p.volume,p.normal,p.total AS route_total,
        p.site_total,p.site_normal,p.proportional, t.peak,t.active,t.span,t.distinctroutes,t.clienterrors,
@@ -171,6 +196,10 @@ SELECT s.*,p.path_template AS endpoint,p.volume,p.normal,p.total AS route_total,
        coalesce(h.prior_n,0) AS prior_n,coalesce(h.prior_windows,0) AS prior_windows,
        coalesce(h.prior_4xx,0) AS prior_4xx,coalesce(h.prior_5xx,0) AS prior_5xx,
        coalesce(h.prior_writes,0) AS prior_writes,coalesce(h.prior_paths,0) AS prior_paths,
+       x.resumed_paths,x.denied_then_ok,x.prior_failure_windows,x.single_template,
+       coalesce(f.writes_after_failed_read,0) writes_after_failed_read,
+       coalesce(f.writes_after_parent_denial,0) writes_after_parent_denial,
+       coalesce(f.current_linked_writes,0) current_linked_writes,
        x.recovered_paths,x.mixed_paths,d.scope IS NOT NULL AS directory_walk,b.neighboring_errors,b.neighboring_faults,
        coalesce(r.history_count,0) AS history_count,
        coalesce(r.recent_count,0) AS recent_count,coalesce(r.days_seen,0) AS days_seen, width AS window_seconds,
@@ -181,6 +210,7 @@ LEFT JOIN spikes p USING(host,ja4,asn,scope)
 LEFT JOIN (SELECT * FROM review_routes WHERE length(scope)=64) r USING(host,asn,scope)
 LEFT JOIN (SELECT DISTINCT host,asn,scope FROM review_routes WHERE directory_walk AND starts_with(scope,'` + FamilyPrefix + `')) d USING(host,asn,scope)
 LEFT JOIN trail h USING(host,ja4,asn,scope)
+LEFT JOIN followups f USING(host,ja4,asn,scope)
 JOIN transitions x USING(host,ja4,asn,scope) JOIN nearby b USING(host,ja4,asn) CROSS JOIN params
 WHERE NOT rollout
 ), evidence AS (
@@ -195,8 +225,12 @@ WHERE NOT rollout
   n>=10*minimum AND distinctroutes=1 AND length(scope)=64 AS compact,
   n>=minimum AND (scan OR mismatch OR volume IS NOT NULL OR
     (spread AND (peak>=5 OR (clienterrors+servererrors>=3 AND excess_errors)))) AS standard,
+  -- Keep the rate test for broad groups. A quiet continuation must link
+  -- directly to a single route with failures in multiple prior slots.
   n>=2 AND prior_windows>0 AND n+prior_n>=minimum AND
-    ((clienterrors+servererrors+prior_4xx+prior_5xx>=3 AND excess_linked) OR
+    ((n<minimum AND baseline=0 AND single_template AND resumed_paths=1
+       AND prior_failure_windows>=2 AND prior_4xx>0 AND prior_5xx>0) OR
+     (clienterrors+servererrors+prior_4xx+prior_5xx>=3 AND excess_linked) OR
      (mixed_paths>0 AND writes+prior_writes>=3 AND (baseline=0 OR excess_linked)) OR
      (writes>=2 AND prior_writes>=2 AND baseline=0) OR
      (peak>=3 AND n>=5 AND baseline=0) OR
