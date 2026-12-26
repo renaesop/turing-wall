@@ -78,6 +78,12 @@ Shortlisted families can include a separate summary of activity from 60 to 10 mi
 
 **Review only.** Groups admitted solely through these signals, route families and isolated successes can never draft a rule, challenge or block. Non-compact groups also require manual review for current successful writes following both events above, a current success after a 401 or 403 on the same template, or a current recovery with errors in multiple prior slots on a template and both error classes in linked history. High confidence retains its strict threshold and the usual ranking and `TOP_N` limit apply. A small request series can still miss the shortlist. Monitor reviewer cost and latency when shortening windows.
 
+### Separate path review
+
+The **Inspect writes** cue marks a current successful write following both a failed read on the same template and a 401 or 403 on its immediate parent. The controller checks this sequence again on the exact query-free path. Only one unambiguous path accounting for all linked writes qualifies for a separate assessment. No path, payload, query, family verdict or previous model prose enters this assessment.
+
+With a model configured, each qualifying family can incur two additional parallel calls and a third if the reviewers disagree. These calls follow the family review and extend scan time. They use the same confidence policy. The path verdict and its explanations are displayed separately, even when the family score is low. A failed path review does not invalidate a complete family verdict. Neither a family nor its path review may draft a rule, challenge or block. An ordinary file creation workflow can produce this pattern. Verify identity and authorization before drawing conclusions.
+
 ### Confidence and review
 
 Read the explanations alongside the scores. The two reviewers assess the same group from the threat and operations perspectives. For manual-only groups, the threat reviewer looks for a coherent sequence of abuse involving current requests, even when other members of the group appear routine. The operations reviewer evaluates whether an ordinary workflow explains the whole sequence. Historical activity alone is insufficient. For groups eligible for rule drafting, both reviewers assess the dominant activity. An independent reviewer uses the same question as the initial pair.

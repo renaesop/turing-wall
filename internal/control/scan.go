@@ -22,6 +22,9 @@ func (c *Control) analyze(s TrafficWindow, end int64, p logs.Profile, g logs.Gro
 	if err == nil && event.LinkedWriteReview() {
 		event.Status = "needs_review"
 		event.Reason = fmt.Sprintf("%d successful writes after both a failed read and a parent denial. %s", g.CurrentLinkedWrites, event.Reason)
+		if err := c.reviewWrites(s, &event); err != nil {
+			return Event{}, err
+		}
 	}
 	return event, err
 }

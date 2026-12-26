@@ -12,6 +12,7 @@ type TrafficWindow interface {
 	Trends() ([]logs.Trend, error)
 	Groups(minimum int, scripts []string) ([]logs.Group, error)
 	Evidence(logs.Key) (logs.Evidence, error)
+	WriteSequence(logs.Key) (*logs.WriteSequence, error)
 	Replay(policy.Rule, logs.Key) (logs.Replay, error)
 	Health() (map[string]logs.Hit, map[string]bool, error)
 }

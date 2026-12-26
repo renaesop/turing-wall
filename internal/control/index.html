@@ -74,6 +74,13 @@
 <small>{{if .Arbitration}}Median of malicious, one minus benign and independent review. Manual inspection only.{{else}}Lower of the malicious score and one minus the benign score.{{end}} Signals{{if .Group.Recurring}} · cross-window activity{{end}}{{if .Group.Cluster}} · related requests{{end}}{{if .Group.Scan}} · error rate{{end}}{{if .Group.Spread}} · path diversity{{end}}{{if .Group.Mismatch}} · fingerprint mismatch{{end}}{{if .Group.Endpoint}} · route spike{{end}}</small>{{else}}</p>{{end}}
 <div class="split reviews"><div><label>Threat assessment</label><p>{{or .Red "No assessment"}}</p></div><div><label>Operations review</label><p>{{or .Ops "No assessment"}}</p></div></div>
 {{if .Arbitration}}<label>Independent review · {{pct .Arbitration}}</label><p>{{.ArbiterReason}}</p>{{end}}
+{{with .WriteReview}}<h3>Separate path review · {{.Band}}</h3>
+<p>{{.Writes}} linked writes on one query-free path · manual inspection only · {{.ReviewMS}} ms</p>
+{{if .ModelFailed}}<p>Path review unavailable. The group score is unchanged.</p>{{else if .Confidence}}<p>{{pct .Confidence}} combined · {{pct .Assessment.Malicious}} malicious · {{pct .Assessment.Benign}} benign{{if .Arbitration}} · {{pct .Arbitration}} independent review{{end}}</p>{{end}}
+<details><summary>Path evidence and explanations</summary><code>{{printf "%s" .Evidence}}</code>
+{{with $.Current.WriteThreat}}<p>Threat assessment · {{.}}</p>{{end}}
+{{with $.Current.WriteOps}}<p>Operations review · {{.}}</p>{{end}}
+{{with $.Current.WriteJudge}}<p>Independent review · {{.}}</p>{{end}}</details>{{end}}
 {{with .Replay}}<h3>Seven-day replay</h3><p>Historical overlap {{rate .FP .History}} ({{.FP}}/{{.History}}) · Cluster coverage {{rate .TP .Cluster}} ({{.TP}}/{{.Cluster}})</p>{{end}}
 {{if .Expression}}<code>{{.Expression}}</code>{{end}}
 <div class="actions" hx-swap="none">{{if $.Approve}}

@@ -461,3 +461,54 @@ func TestEvidenceLimitsBreakTies(t *testing.T) {
 		}
 	}
 }
+
+func TestWriteSequenceChecksObjectAndTime(t *testing.T) {
+	dir := t.TempDir()
+	f, err := os.Create(filepath.Join(dir, "sequence.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	emit := func(host string, at int, path, method string, status int) {
+		fmt.Fprintf(f, `{"ts":%d,"host":%q,"method":%q,"path":%q,"status":%d}`+"\n", 1000+at, host, method, path, status)
+	}
+	for _, host := range []string{"one", "multiple"} {
+		emit(host, -600, "/docs/", "GET", 403)
+		emit(host, -121, "/docs/21", "GET", 404)
+		emit(host, -120, "/docs/21", "POST", 200)
+		emit(host, -110, "/docs/22", "GET", 404)
+		emit(host, 0, "/docs/", "GET", 200)
+		emit(host, 2, "/docs/21", "POST", 200)
+		emit(host, 2, "/docs/21", "PUT", 201)
+		emit(host, 3, "/docs/21", "GET", 200)
+		if host == "multiple" {
+			emit(host, 4, "/docs/22", "PUT", 201)
+		}
+	}
+	if err = f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err := OpenWindow(dir, 1120, false, 120)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	gs, err := s.Groups(5, nil)
+	if err != nil || len(gs) != 2 {
+		t.Fatal(gs, err)
+	}
+	for _, g := range gs {
+		x, err := s.WriteSequence(g.Key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if g.Host == "multiple" {
+			if x != nil {
+				t.Fatal("ambiguous path", x)
+			}
+			continue
+		}
+		if x == nil || x.Linked != 2 || x.Peak != 2 || x.PriorLinked != 1 || x.Current.Requests != 3 || x.Prior.ReadErrors != 1 || x.Times["first_parent_401_403"] != -600 || x.Times["first_failed_read"] != -121 {
+			t.Fatal(x)
+		}
+	}
+}

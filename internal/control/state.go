@@ -36,6 +36,8 @@ type Control struct {
 }
 
 type Event struct {
+	WriteReview                                              *WriteReview        `json:",omitempty"`
+	WriteThreat, WriteOps, WriteJudge                        string              `json:",omitempty"`
 	Earlier                                                  *logs.FamilyHistory `json:",omitempty"`
 	ModelFailed                                              bool
 	ID, Status, Reason, Summary, Expression, Red, Ops, Draft string

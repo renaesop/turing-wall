@@ -172,3 +172,40 @@ func TestLinkedWriteReviewWithoutModel(t *testing.T) {
 		return nil
 	}))
 }
+
+func TestPathVerdictCannotPromoteFamily(t *testing.T) {
+	f := setup(t)
+	const start = 10 * logs.Day
+	rows := []requestMeta{
+		{TS: start, Host: testHost, Path: "/private-tenant/", Method: "GET", Status: 403},
+		{TS: start + 1, Host: testHost, Path: "/private-tenant/31", Method: "GET", Status: 404},
+	}
+	for i := 0; i < 3; i++ {
+		rows = append(rows, requestMeta{TS: start + 2 + float64(i), Host: testHost, Path: "/private-tenant/31", Method: "PUT", Status: 201})
+	}
+	cfg := f.cfg
+	cfg.Model = "test-model"
+	cfg.Min = 5
+	must(t, replayWindows(cfg, rows, start, func(w WindowResult) error {
+		if len(w.Candidates) != 1 {
+			t.Fatal(w)
+		}
+		c := w.Candidates[0]
+		v := c.WriteReview
+		if c.Status != "needs_review" || c.Replay != nil || v == nil || v.Band != "very_high" || v.Confidence == nil || v.Writes != 3 || v.ModelFailed || strings.Contains(string(v.Evidence), "private-tenant") {
+			t.Fatal(c)
+		}
+		return nil
+	}))
+	// A second object with the same numeric template cannot inherit the
+	// first object's failed read.
+	for i := 2; i < len(rows); i++ {
+		rows[i].Path = "/private-tenant/32"
+	}
+	must(t, replayWindows(cfg, rows, start, func(w WindowResult) error {
+		if len(w.Candidates) != 1 || !w.Candidates[0].LinkedWriteReview || w.Candidates[0].WriteReview != nil {
+			t.Fatal(w)
+		}
+		return nil
+	}))
+}

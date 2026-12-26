@@ -12,6 +12,7 @@ import (
 // Observation deliberately excludes internal IDs, raw routes, model prose,
 // restored expressions and any action that could be submitted for approval.
 type Observation struct {
+	WriteReview       *WriteReview `json:"write_review,omitempty"`
 	key               logs.Key
 	scopes            map[logs.Key]string
 	Arbitration       *float64        `json:"arbitration,omitempty"`
@@ -74,6 +75,7 @@ func Evaluate(cfg Config, end int64) ([]Observation, error) {
 			return nil, err
 		}
 		one := Observation{
+			WriteReview:       event.WriteReview,
 			LinkedWriteReview: event.LinkedWriteReview(),
 			key:               g.Key, scopes: scopes, Arbitration: event.Arbitration, Status: event.Status, Band: event.Band(), Disputed: event.Disputed(), Assessment: event.Assessment, ModelFailed: event.ModelFailed,
 			ReviewMS: event.ReviewMS, AnalysisMS: time.Since(analysis).Milliseconds(), ReadyMS: time.Since(start).Milliseconds(),
