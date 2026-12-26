@@ -31,6 +31,19 @@ jobs:
           docker compose config --quiet
       - name: Test control plane and gateway
         run: make test
+      - name: Verify NGINX log ingestion and auth_request
+        run: |
+          if ! command -v nginx >/dev/null; then
+            mkdir -p "$RUNNER_TEMP/nginx"
+            (
+              cd "$RUNNER_TEMP/nginx"
+              sudo apt-get update -qq
+              apt-get download nginx
+              dpkg-deb -x nginx_*.deb .
+            )
+            export NGINX_BIN="$RUNNER_TEMP/nginx/usr/sbin/nginx"
+          fi
+          make nginx-smoke
       - name: Exercise TLS, live rules and rollback
         run: make smoke
 

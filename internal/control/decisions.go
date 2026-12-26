@@ -27,10 +27,13 @@ func (c *Control) ready(p logs.Profile, host string, now int64) bool {
 }
 
 func (c *Control) mode(p logs.Profile, host string, now int64) string {
-	if !c.ready(p, host, now) {
+	if c.cfg.Gateway == NginxLog || !c.ready(p, host, now) {
 		return "shadow"
 	}
 	mode, err := get(c, "mode", "review")
+	if c.cfg.Gateway == NginxAuth && mode == "autonomous" {
+		return "shadow"
+	}
 	if err != nil || mode != "review" && mode != "autonomous" {
 		return "shadow"
 	}
@@ -54,6 +57,9 @@ func Push(admin string, rules []Rule, now int64, samples []Sample) error {
 
 // Call with mu held. Publish only rules that still have a valid site baseline.
 func (c *Control) sync(now int64) error {
+	if c.cfg.Gateway == NginxLog {
+		return nil
+	}
 	p, err := get(c, "profile", logs.Profile{})
 	if err != nil {
 		return err
@@ -104,6 +110,12 @@ func (c *Control) Action(op, id string, now int64, auto bool) error {
 func (c *Control) decide(op, id string, now int64, auto bool, slackUser string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.cfg.Gateway == NginxLog && (op == "mode" && id != "shadow" || op == "extend" || op == "block" || op == "challenge" || op == "shadow") {
+		return denied
+	}
+	if c.cfg.Gateway == NginxAuth && (op == "challenge" || op == "mode" && id == "autonomous") {
+		return denied
+	}
 	if auto && op != "challenge" && op != "shadow" {
 		return denied
 	}

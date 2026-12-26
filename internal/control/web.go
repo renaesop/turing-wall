@@ -30,6 +30,7 @@ type point struct {
 	Hour, Clusters, Hits int64
 }
 type view struct {
+	LogOnly, NGINX                    bool
 	Page, Title, Mode                 string
 	Good, Ready, Approve, Model, Hold bool
 	Last, Clusters, Hits, Peak        int64
@@ -85,13 +86,15 @@ func (c *Control) page(slug, id string, now int64) (v view, err error) {
 	if err != nil {
 		return v, err
 	}
+	v.LogOnly = c.cfg.Gateway == NginxLog
+	v.NGINX = v.LogOnly || c.cfg.Gateway == NginxAuth
 	v.Mode = c.mode(p, "", now)
 	v.Ready = c.ready(p, "", now)
 	gateway, err := get(c, "gateway", Gateway{})
 	if err != nil {
 		return v, err
 	}
-	v.Good = gateway.OK && now-gateway.TS < 90
+	v.Good = !v.LogOnly && gateway.OK && now-gateway.TS < 90
 	v.Last, err = get(c, "last_scan", int64(0))
 	if err != nil {
 		return

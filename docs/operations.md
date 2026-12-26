@@ -2,6 +2,8 @@
 
 [Quickstart](../README.md#quickstart) · [Configuration](#configuration) · [Administration](#administration) · [Offline evaluation](offline-evaluation.md)
 
+For an existing NGINX installation, see [JSON access logs and the Go auth_request sidecar](nginx.md). The Compose addresses, base CRS, fingerprint hooks, sampling and browser challenges below apply to the standalone Caddy gateway.
+
 ## Local services
 
 | Service | Local address | Purpose |

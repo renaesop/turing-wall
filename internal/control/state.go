@@ -15,6 +15,7 @@ import (
 )
 
 type Config struct {
+	Gateway, SocketDir                                                                      string
 	WindowSeconds                                                                           int64
 	SlackSecret, SlackTeam, PagerDutyKey                                                    string
 	SlackApprovers                                                                          []string
@@ -71,7 +72,11 @@ type Audit struct {
 }
 
 func New(cfg Config) (*Control, error) {
-	return NewWithAdapters(cfg, DuckDB{Dir: cfg.LogDir, WindowSeconds: cfg.WindowSeconds}, Caddy{Admin: cfg.Admin})
+	gateway, err := cfg.gatewayAdapter()
+	if err != nil {
+		return nil, err
+	}
+	return NewWithAdapters(cfg, DuckDB{Dir: cfg.LogDir, WindowSeconds: cfg.WindowSeconds}, gateway)
 }
 
 func NewWithAdapters(cfg Config, storage Storage, gateway GatewayAdapter) (*Control, error) {

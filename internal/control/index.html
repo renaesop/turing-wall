@@ -8,7 +8,7 @@
 <aside>
 <div class="brand"><svg width="34" height="36" viewBox="0 0 34 36" fill="none"><path d="M17 2 31 8v10q0 9-14 16Q3 27 3 18V8Z" stroke="#66e7cc" stroke-width="2.5"/><path d="M10 12h14M17 12v13" stroke="#66e7cc" stroke-width="3.5"/></svg>Turing Wall</div>
 <nav>{{range pages}}<a href="/{{.Slug}}" class="{{if eq $.Page .Slug}}selected{{end}}"><svg viewBox="0 0 24 24"><path d="{{.Icon}}"/></svg>{{.Title}}</a>{{end}}</nav>
-<div class="edge"><span class="led {{if .Good}}online{{end}}"></span> {{if .Good}}Gateway synced{{else}}Gateway offline{{end}}<small>Last scan · {{stamp .Last}} UTC</small></div>
+<div class="edge"><span class="led {{if .Good}}online{{end}}"></span> {{if .LogOnly}}NGINX log reader{{else if .Good}}Gateway synced{{else}}Gateway offline{{end}}<small>Last scan · {{stamp .Last}} UTC</small></div>
 </aside>
 <main>
 <header><div><span class="eyebrow">TURING WALL &nbsp; / &nbsp; {{upper .Page}}</span><h1>{{.Title}}</h1></div>
@@ -16,13 +16,13 @@
 <button class="danger" hx-post="/actions/emergency/all" hx-swap="none" hx-confirm="Clear all temporary rules and return to Shadow?">Emergency stop</button></div></header>
 <div id="alert" role="alert"></div>
 {{if .Hold}}<p class="note">Emergency stop active. Rule updates, model review and sampling are paused. <button hx-post="/actions/mode/shadow" hx-swap="none">Resume in Shadow</button></p>{{end}}
-{{if not .Good}}<p class="note">Waiting for gateway confirmation. Temporary rules expire within 90 seconds of the last sync.</p>{{end}}
+{{if .LogOnly}}<p class="note">Observing NGINX access logs. Rule delivery is disabled.</p>{{else if not .Good}}<p class="note">Waiting for gateway confirmation. Temporary rules expire within 90 seconds of the last sync.</p>{{end}}
 {{if eq .Page "overview"}}
-<section class="mode"><div><h2>Protection mode</h2><p>{{if .Ready}}Automatic actions are limited to challenges. Blocking requires approval.{{else}}Collecting a baseline before review can begin.{{end}}</p></div>
+<section class="mode"><div><h2>Protection mode</h2><p>{{if .LogOnly}}Only log analysis and replay are available.{{else if .NGINX}}The NGINX sidecar supports observation and manually approved blocks.{{else if .Ready}}Automatic actions are limited to challenges. Blocking requires approval.{{else}}Collecting a baseline before review can begin.{{end}}</p></div>
 <div class="switch" hx-swap="none">
 <button {{if eq .Mode "shadow"}}class="on" disabled{{end}} hx-confirm="Clear all temporary rules?" hx-post="/actions/mode/shadow">Shadow</button>
-<button {{if eq .Mode "review"}}class="on" disabled{{else if not .Ready}}disabled{{end}} hx-post="/actions/mode/review">Review</button>
-<button {{if eq .Mode "autonomous"}}class="on" disabled{{else if not .Ready}}disabled{{end}} hx-confirm="Automatically challenge requests that match rules validated by replay?" hx-post="/actions/mode/autonomous">Autonomous</button>
+{{if not .LogOnly}}<button {{if eq .Mode "review"}}class="on" disabled{{else if not .Ready}}disabled{{end}} hx-post="/actions/mode/review">Review</button>{{end}}
+{{if not .NGINX}}<button {{if eq .Mode "autonomous"}}class="on" disabled{{else if not .Ready}}disabled{{end}} hx-confirm="Automatically challenge requests that match rules validated by replay?" hx-post="/actions/mode/autonomous">Autonomous</button>{{end}}
 </div></section>
 <div class="stats">
 <section><label>Baseline</label><strong>{{.Days}} <small>/ {{.Total}} days</small></strong><progress max="{{.Total}}" value="{{.Days}}"></progress></section>
@@ -69,7 +69,7 @@
 {{with .Replay}}<h3>Seven-day replay</h3><p>Historical overlap {{rate .FP .History}} ({{.FP}}/{{.History}}) · Cluster coverage {{rate .TP .Cluster}} ({{.TP}}/{{.Cluster}})</p>{{end}}
 {{if .Expression}}<code>{{.Expression}}</code>{{end}}
 <div class="actions" hx-swap="none">{{if $.Approve}}
-<button class="primary" hx-post="/actions/challenge/{{.ID}}">Challenge for 2 h</button>
+{{if not $.NGINX}}<button class="primary" hx-post="/actions/challenge/{{.ID}}">Challenge for 2 h</button>{{end}}
 {{if .StrongEvidence}}<button class="danger" hx-post="/actions/block/{{.ID}}" hx-confirm="Block matching requests for two hours?">Block for 2 h</button>{{end}}{{end}}
 {{if and .Group.JA4 (or (eq .Status "pending") (eq .Status "alert") (eq .Status "needs_review"))}}<button hx-post="/actions/benign/{{.ID}}" hx-confirm="Trust this fingerprint and ASN for this site?">Mark benign</button>{{end}}</div>
 <h3>Paths by first appearance</h3>{{range .Paths}}<div class="row"><span>{{.Path}}</span><time>{{.N}} requests</time></div>{{end}}

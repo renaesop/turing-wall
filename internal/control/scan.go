@@ -190,6 +190,10 @@ func (c *Control) Scan(end int64) error {
 		if err != nil {
 			return err
 		}
+		if c.cfg.Gateway == NginxLog && event.Status == "pending" {
+			event.Status = "needs_review"
+			event.Reason = "Log-only observation. No rule was published."
+		}
 		if event.ModelFailed {
 			if err := audit(c.db, end, "model_error", event.ID); err != nil {
 				return err

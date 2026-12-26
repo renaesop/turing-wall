@@ -32,12 +32,17 @@ func config() (control.Config, error) {
 		return control.Config{}, errors.New("cannot load .env")
 	}
 	c := control.Config{
+		Gateway: env("TW_GATEWAY", "caddy"), SocketDir: env("NGINX_SOCKET_DIR", "/run/turing-wall"),
 		Token: os.Getenv("ADMIN_TOKEN"), LogDir: env("LOG_DIR", "data/logs"), StateDB: env("STATE_DB", "data/control.sqlite"),
 		Admin: env("CADDY_ADMIN", "http://127.0.0.1:2019"), Console: env("CONSOLE_URL", "http://127.0.0.1:8180"),
 		ModelURL: os.Getenv("LLM_BASE_URL"), Model: os.Getenv("LLM_MODEL"), ModelKey: os.Getenv("LLM_API_KEY"),
 		Webhook: os.Getenv("WEBHOOK_URL"), WebhookKind: env("WEBHOOK_KIND", "slack"),
 		SlackTeam: os.Getenv("SLACK_TEAM_ID"), SlackSecret: os.Getenv("SLACK_SIGNING_SECRET"),
 		PagerDutyKey: os.Getenv("PAGERDUTY_ROUTING_KEY"),
+	}
+	if c.Gateway == control.NginxLog || c.Gateway == control.NginxAuth {
+		c.StateDB = env("STATE_DB", "data/nginx.sqlite")
+		c.LogDir = env("LOG_DIR", "data/nginx-logs")
 	}
 	if c.ModelURL != "" && strings.TrimSpace(c.Model) == "" {
 		return c, errors.New("set LLM_MODEL explicitly when enabling model review")

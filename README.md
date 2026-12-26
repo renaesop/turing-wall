@@ -21,12 +21,17 @@
 
 Turing Wall is a self-hosted WAF for spotting unusual traffic from bots and AI agents. It tests proposed rules against seven days of your own traffic so you can see who else might get caught.
 
-- **Protect from the first request.** Caddy and Coraza enforce the OWASP Core Rule Set while Turing Wall learns each site's traffic patterns.
+- **Keep your existing NGINX.** Start with a JSON access log and [add a local Go sidecar](docs/nginx.md) when you are ready to test temporary rules.
+- **Starting a new gateway?** The standalone Caddy and Coraza stack enforces the OWASP Core Rule Set while Turing Wall learns each site's traffic patterns.
 - **Catch changes in request structure.** Train an optional [site profile](docs/operations.md#request-profiles) on trusted traffic and compare its extra detections and false positives with [the local benchmark](docs/offline-evaluation.md#measure-waf-detection-and-false-positives).
 - **Review the evidence.** Inspect the exact rule, the routes it targets, and how often it would have matched past requests.
 - **Keep language models off the request path.** Traffic analysis and rule replay run locally in DuckDB. An optional model can review alerts and draft rules. A temporary block always needs your approval.
 
 ## Quickstart
+
+**Already running NGINX?** Follow the [NGINX guide](docs/nginx.md). The log reader stays off the request path. The optional `auth_request` integration supports Shadow and manually approved blocks. Run `make nginx-smoke` to test with isolated sockets and a disposable origin.
+
+### Standalone Caddy demo
 
 You'll need Go 1.26, Make, and Docker with Compose support for `up --wait`. The default setup includes a test origin and runs without an API key.
 
@@ -58,6 +63,8 @@ Both checks pass. **That one historical match still matters.** The rule covers e
 
 ## Safety controls
 
+The following table describes the standalone gateway. In NGINX log mode no rules are published. The NGINX sidecar has no browser challenge or Autonomous mode.
+
 | Mode | What happens to temporary rules |
 | --- | --- |
 | **Shadow** | Observe while each site builds a baseline. The default is seven consecutive active days. |
@@ -76,7 +83,8 @@ See [expiry and recovery](docs/operations.md#expiry-and-recovery) for the origin
 
 | Component | What it does |
 | --- | --- |
-| [Gateway](gateway/) · Go, CGO off | Terminates TLS, records fingerprints and evaluates temporary rules before Coraza and the upstream. |
+| [NGINX sidecar](cmd/nginx-bouncer/) · Go, CGO off | Checks leased rules in memory over a Unix socket. |
+| [Caddy gateway](gateway/) · Go, CGO off | Terminates TLS, records fingerprints and evaluates temporary rules before Coraza and the upstream. |
 | [Control plane](internal/control/) · Go, CGO on | Schedules scans and serves the console. Embeds DuckDB for analytics and SQLite for state. |
 | [Rule policy](internal/policy/) · CEL | Restricts each rule to one site and requires two distinct signals. Binds values for SQL replay. |
 
@@ -91,6 +99,6 @@ make test
 make smoke
 ```
 
-Build the binaries with `make gateway` and `make control`. Run `make compose-check` against a fresh default stack to check forwarding, console authentication, and gateway sync. For dataset testing without sending network traffic, see [offline evaluation](docs/offline-evaluation.md).
+Build the control plane with `make control`. Use `make nginx-bouncer` for the optional NGINX sidecar or `make gateway` for Caddy. Run `make compose-check` against a fresh default stack to check forwarding, console authentication, and gateway sync. For dataset testing without sending network traffic, see [offline evaluation](docs/offline-evaluation.md).
 
 [Apache License 2.0](LICENSE)
