@@ -47,6 +47,25 @@ Check `benchmark-manifest.json` for input digests, totals, emitted counts and sk
 
 Pass the staged `waf/` directory to `offline --normal` for the normal-only projection below. Use `evaluate --logs` with one staged JSONL directory at a time for a ten-minute window. Raw benchmark files retain their original labels and splits for separate WAF scoring.
 
+## Measure WAF detection and false positives
+
+From the repository root, run the Go benchmark against the verified `waf/` directory produced above.
+
+```sh
+CGO_ENABLED=0 go run -mod=readonly ./cmd/waf-benchmark \
+  -waf-dir "$HOME/tw-benchmarks/waf"
+```
+
+The command checks file sizes and digests, fits a separate [request profile](operations.md#request-profiles) on each normal training split and freezes it before scoring test records. It loads the gateway's embedded Coraza and CRS rules using the directives in `gateway/Caddyfile` and enables profile enforcement only in memory for evaluation. It uses no network, LLM, live gateway or persistent model. A parsing or engine error fails the run.
+
+Each test request goes through the request phases twice. The `source` track retains recorded header fields. The `uniform` track keeps the method, target, body and applicable content type, supplies standard Host, User-Agent and Accept fields and recalculates the length. Both are logical transactions. Some original headers would be rejected by an HTTP parser. Report both tracks, particularly for ECML where the original header fields can dominate the classification.
+
+- Read `all_anomalies.blocked_fraction` as detection rate and `Valid.blocked_fraction` as the false-positive rate. Both use the full matching class as denominator. The per-class anomalies are already included in `all_anomalies`.
+- `base_blocked` counts interruptions before the profile. `profile_only` counts additional interruptions by rule 10008. Add them to obtain `blocked`. Misses equal `total - blocked`.
+- Select `-dataset csic` or `-dataset ecml` for one corpus. The default site settings are strict UTF-8 and no PUT. The options `-form-charset iso-8859-1` and `-allow-put` measure different site contracts. Change only a capability the intended service actually supports.
+
+These public corpora are development benchmarks. Their scores do not estimate production accuracy or ARTEX recall. Validate a deployment candidate on independent traffic before enforcement.
+
 ## Normal traffic
 
 For the [pinned benchmark mirror](https://github.com/msudol/Web-Application-Attack-Datasets/tree/424c6e1c1951570473d9d6c0227eaaac6fdd6d02/OriginalDataSets), place all four files in one directory. The evaluator verifies SHA-256 checksums and extracts only the methods and paths of normal requests. Use training data for tuning and report test results separately. The example projects the rule onto known fields and omits the unavailable ASN.

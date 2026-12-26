@@ -11,6 +11,8 @@ services:
       SITE_ADDRESS: ${SITE_ADDRESS:-http://:8090}
       UPSTREAM: ${UPSTREAM:-127.0.0.1:9000}
       TW_FORM_CHARSET: ${TW_FORM_CHARSET:-utf-8}
+      TW_PROFILE_MODE: ${TW_PROFILE_MODE:-shadow}
+      TW_PROFILE_FILE: ${TW_PROFILE_FILE:-off}
       TW_ALLOW_PUT: ${TW_ALLOW_PUT:-0}
       SHADOW_DAYS: ${SHADOW_DAYS:-7}
       ASN_DB: ${ASN_DB:-}
@@ -19,6 +21,7 @@ services:
       - logs:/logs
       - certificates:/data
       - ./data/geoip:/geoip:ro
+      - ./data/profiles:/profiles:ro
   control:
     build:
       context: .

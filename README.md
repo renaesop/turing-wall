@@ -22,8 +22,9 @@
 Turing Wall is a self-hosted WAF for spotting unusual traffic from bots and AI agents. It tests proposed rules against seven days of your own traffic so you can see who else might get caught.
 
 - **Protect from the first request.** Caddy and Coraza enforce the OWASP Core Rule Set while Turing Wall learns each site's traffic patterns.
+- **Catch changes in request structure.** Train an optional [site profile](docs/operations.md#request-profiles) on trusted traffic and compare its extra detections and false positives with [the local benchmark](docs/offline-evaluation.md#measure-waf-detection-and-false-positives).
 - **Review the evidence.** Inspect the exact rule, the routes it targets, and how often it would have matched past requests.
-- **Keep models off the request path.** Detection and replay run locally in DuckDB. An optional model can review alerts and draft rules. A temporary block always needs your approval.
+- **Keep language models off the request path.** Traffic analysis and rule replay run locally in DuckDB. An optional model can review alerts and draft rules. A temporary block always needs your approval.
 
 ## Quickstart
 

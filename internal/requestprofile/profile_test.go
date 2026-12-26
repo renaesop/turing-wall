@@ -1,0 +1,105 @@
+package requestprofile
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+)
+
+func profileFor(t *testing.T, x Input) *Profile {
+	t.Helper()
+	p := New()
+	for range minSamples {
+		if err := p.Observe(x); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var b bytes.Buffer
+	if err := p.Write(&b); err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{"customer", "order", "Alice", "alpha", "phrase", "87012345"} {
+		if strings.Contains(b.String(), secret) {
+			t.Fatal("raw metadata persisted")
+		}
+	}
+	frozen, err := Read(&b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return frozen
+}
+
+func TestFieldAndLayout(t *testing.T) {
+	p := profileFor(t, Input{"POST", "/customer?order=87012345&order=34", "alpha=Alice&phrase=hello"})
+	for _, tc := range []struct {
+		input Input
+		want  string
+	}{
+		{Input{"POST", "/customer?order=99&order=12", "phrase=hello&alpha=Snow"}, ""},
+		{Input{"POST", "/customer?order=19&order=12", "alpha=Snow&phrase=world"}, ""},
+		{Input{"POST", "/customer?order=99&order=ab", "alpha=Snow&phrase=hello"}, "field_character_class"},
+		{Input{"POST", "/customer?order=99&order=%61b", "alpha=Snow&phrase=hello"}, "field_character_class"},
+		{Input{"POST", "/customer?order=99", "alpha=Snow&phrase=hello"}, "parameter_layout"},
+		{Input{"POST", "/customer?order=99", "order=12&alpha=Snow&phrase=hello"}, "parameter_layout"},
+		{Input{"POST", "/different?order=99", "alpha=Snow"}, ""},
+		{Input{"POST", "/different?order=99", "alpha=Green%2BBlue%2BRed%2BWhite"}, "unusual_syntax"},
+	} {
+		if got := p.Match(tc.input); got != tc.want {
+			t.Errorf("got %q want %q", got, tc.want)
+		}
+	}
+	// Scoring is read-only. Repetition cannot teach the profile new values.
+	for range 10 {
+		if got := p.Match(Input{"POST", "/customer", ""}); got != "parameter_layout" {
+			t.Fatal(got)
+		}
+	}
+}
+func TestSparseAndVariableRoutes(t *testing.T) {
+	p := New()
+	for i := range minSamples {
+		name := "alpha"
+		if i < minRoute-1 {
+			name = "beta"
+		}
+		if err := p.Observe(Input{"GET", "/" + name + "?" + strings.Repeat("a", i%10+1) + "=5", ""}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := p.Finish(); err != nil || len(p.Routes) != 0 {
+		t.Fatalf("unreliable field model %v", err)
+	}
+	if got := p.Match(Input{"GET", "/beta?extra=6", ""}); got != "" {
+		t.Fatal("overfit sparse route")
+	}
+}
+func TestBoundaries(t *testing.T) {
+	p := New()
+	if p.Finish() == nil {
+		t.Fatal("accepted empty model")
+	}
+	for _, x := range []Input{{"GET", "https://invalid.example", ""}, {"POST", "/", strings.Repeat("a", maxBytes)}, {"GET", "/?" + strings.Repeat("a&", maxFields+1), ""}} {
+		if p.Observe(x) == nil || p.Match(x) != "" {
+			t.Fatal("limits not applied")
+		}
+	}
+	for _, src := range []string{"{}", `{"version":1,"samples":1000}`, `{"untrusted":1}`, "null"} {
+		if _, err := Read(strings.NewReader(src)); err == nil {
+			t.Fatal("missing or invalid profile accepted")
+		}
+	}
+}
+func TestRareClassCounts(t *testing.T) {
+	g := grams{}
+	for range 2 {
+		g.inspect("abc", true)
+	}
+	if g.inspect("XYZ", false) != 3 {
+		t.Fatal("expected three rare class windows")
+	}
+	g.inspect("xyz", true)
+	if g.inspect("ABC", false) != 0 {
+		t.Fatal("common class windows were flagged")
+	}
+}

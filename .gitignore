@@ -14,6 +14,7 @@ anomalousTrafficTest.txt
 xml_train.txt
 xml_test.txt
 benchmark-manifest.json
+*.profile
 *.parquet
 *.pcap*
 *.mmdb

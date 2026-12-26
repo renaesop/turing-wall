@@ -35,6 +35,7 @@
                 SecRule TX:TW_LEGACY "@eq 1" "id:10007,phase:2,pass,nolog,chain"
                     SecRule &TX:TW_INVALID "@eq 0" "setvar:tx.crs_validate_utf8_encoding=0"
                 Include @owasp_crs/*.conf
+                SecRule REQUEST_METHOD "@twProfile {$TW_PROFILE_MODE:shadow} {$TW_PROFILE_FILE:off}" "id:10008,phase:2,t:none,deny,status:403,nolog,msg:'Request profile %{tx.tw_profile_reason}'"
                 SecRuleEngine On
                 SecAuditEngine Off
                 SecResponseBodyAccess Off

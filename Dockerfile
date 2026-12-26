@@ -4,6 +4,7 @@ COPY go.mod go.sum ./
 COPY internal/policy/ internal/policy/
 
 FROM source AS gateway-build
+COPY internal/requestprofile/ internal/requestprofile/
 COPY gateway/ gateway/
 RUN CGO_ENABLED=0 go run -mod=readonly ./gateway/cmd/wirebuild /caddy
 

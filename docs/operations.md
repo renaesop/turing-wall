@@ -74,6 +74,30 @@ The base WAF runs independently of model scores. Leave both compatibility option
 
 The optional Latin-1 setting adjusts the CRS UTF-8 check (920250) for query values on GET without content or transfer headers and for URL-encoded POST with a single matching media type and no conflicting charset. A malformed filename or parameter name, or argument bytes outside printable ASCII and 160–255, keeps the check active. The gateway does not transcode the request. The PUT option changes only the allowed methods. Both options can reduce detection of anomalous requests. Compare normal and anomalous holdouts before changing either setting. Leave protocol and message framing checks enabled.
 
+### Request profiles
+
+The optional Go profile runs **after CRS** on its existing phase-two buffers. It can flag changes in the structure of a request that conventional signatures miss. It cannot cancel a CRS interruption. A profile covers every request routed through that WAF instance. Use a dedicated configuration and representative normal training stream for each site.
+
+Train offline on at least 1,000 reviewed normal requests. Supply one JSON object per line with `method`, origin-form `target` including any query, and optional `form` containing the URL-encoded body. For example, one line could be `{"method":"POST","target":"/orders?page=2","form":"quantity=3"}`. Omit headers, other body types and credentials. The standard redacted gateway logs cannot reconstruct this input. Keep the training file outside the project.
+
+```sh
+mkdir -p data/profiles
+CGO_ENABLED=0 go run -mod=readonly ./cmd/train-profile \
+  -input /private/reviewed-normal.jsonl -out data/profiles/site-v1.profile
+```
+
+The tool creates a new private file. Give only the gateway process read access to the profile and directory traversal rights. The Compose gateway runs as UID 10001 and mounts `data/profiles` read-only at `/profiles`. Set `TW_PROFILE_FILE` to the path inside the gateway and leave `TW_PROFILE_MODE=shadow` to log candidate reasons. Use a **new filename** for each revision and reload the gateway configuration to avoid reusing a cached WAF. Test independent normal traffic including rare business flows before opting into `enforce`. Change the profile mode back to `shadow` to stop profile denials.
+
+| Reason in gateway logs | Evidence |
+| --- | --- |
+| `parameter_layout` | A well-sampled method and path saw an unfamiliar combination of query and form names. Order is ignored. Location and multiplicity matter. |
+| `field_character_class` | A frequently observed field used a previously unseen class of byte. Letters, digits and high bytes are grouped separately. ASCII punctuation retains its identity. |
+| `unusual_syntax` | At least five three-class windows in the decoded path, names or values occurred fewer than three times in the corresponding training data. |
+
+Route checks require at least 100 samples and at most eight distinct layouts. Field checks require 100 field observations. The trainer tracks up to 4,096 method and path pairs. Sparse, variable and new routes still receive the site-wide syntax check. The profile skips inputs over 64 KiB or 256 fields and does not inspect non-form bodies. Existing CRS checks still apply. The profile contains class counts, bitsets and hashed metadata. Treat it as sensitive. Live requests never update it.
+
+These are deterministic anomaly checks. They provide no probability estimate. In enforcement mode a profile match returns 403 under rule 10008, independently of the control plane's temporary rule modes, model approvals and emergency stop. The profile defaults to off. Keep it in observation until local false positives are acceptable.
+
 ## Configuration
 
 Start with [.env.example](../.env.example). Leave the model URL, webhook URL and PagerDuty routing key empty for local-only operation.
@@ -81,6 +105,7 @@ Start with [.env.example](../.env.example). Leave the model URL, webhook URL and
 | Setting | Behavior |
 | --- | --- |
 | `SITE_ADDRESS` | Defaults to `http://:8090`. For JA4, terminate TLS at this gateway and configure a certificate and matching port mapping. |
+| `TW_PROFILE_FILE`, `TW_PROFILE_MODE` | Optional, default `off` and `shadow`. Use an operator-controlled, versioned path. Enforcing without a profile or selecting an invalid mode fails configuration validation. |
 | `TW_FORM_CHARSET` | Defaults to `utf-8`. Only use `iso-8859-1` on a site that actually decodes Latin-1 query and form values. |
 | `TW_ALLOW_PUT` | Defaults to `0`. Set to `1` only if the site supports PUT and the origin authorizes it. This extends the CRS method list on the whole site. |
 | `ASN_DB`, `COUNTRY_DB` | Optional MaxMind-compatible databases. Mount files from `data/geoip/` and set container paths under `/geoip/`. Unknown ASNs are zero and unknown countries are empty. |
