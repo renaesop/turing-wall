@@ -340,11 +340,13 @@ func (s *Snapshot) Groups(minimum int, scripts []string) ([]Group, error) {
 func (s *Snapshot) Evidence(k Key) (ev Evidence, err error) {
 	args := []any{k.Host, k.JA4, k.ASN, k.Scope}
 	const where = ` FROM review_window WHERE host=? AND ja4=? AND asn=? AND scope=? `
-	ev.Paths, err = query[PathCount](s, `SELECT * FROM (SELECT path_template,count(*) AS n,min(ts) AS first_seen`+where+`GROUP BY path_template ORDER BY n DESC,first_seen LIMIT 20) ORDER BY first_seen`, args...)
+	// Break ties both before each cap and when displaying paths. The
+	// presentation order has no meaning for requests sharing a timestamp.
+	ev.Paths, err = query[PathCount](s, `SELECT * FROM (SELECT path_template,count(*) AS n,min(ts) AS first_seen`+where+`GROUP BY path_template ORDER BY n DESC,first_seen,path_template LIMIT 20) ORDER BY first_seen,path_template`, args...)
 	if err != nil {
 		return
 	}
-	counts, err := query[struct{ Status, N int }](s, `SELECT status,count(*) n`+where+`GROUP BY status ORDER BY n DESC LIMIT 12`, args...)
+	counts, err := query[struct{ Status, N int }](s, `SELECT status,count(*) n`+where+`GROUP BY status ORDER BY n DESC,status LIMIT 12`, args...)
 	if err != nil {
 		return ev, err
 	}
@@ -362,7 +364,7 @@ func (s *Snapshot) Evidence(k Key) (ev Evidence, err error) {
 			return ev, err
 		}
 	}
-	ev.Peers, err = query[Peer](s, `SELECT client_ip,country,ja4h,count(*) n`+where+`GROUP BY client_ip,country,ja4h ORDER BY n DESC LIMIT 4`, args...)
+	ev.Peers, err = query[Peer](s, `SELECT client_ip,country,ja4h,count(*) n`+where+`GROUP BY client_ip,country,ja4h ORDER BY n DESC,client_ip,country,ja4h LIMIT 4`, args...)
 	return
 }
 

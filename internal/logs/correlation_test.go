@@ -419,3 +419,45 @@ func TestSparseFamilyNeedsSameTemplate(t *testing.T) {
 		t.Fatal("a sibling inherited unrelated errors", gs, err)
 	}
 }
+
+func TestEvidenceLimitsBreakTies(t *testing.T) {
+	dir := t.TempDir()
+	f, err := os.Create(filepath.Join(dir, "ties.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 23; i >= 0; i-- {
+		fmt.Fprintf(f, `{"ts":12,"host":"site","ja4":"client","client_ip":"192.0.2.%d","method":"GET","path":"/docs/item%02d","status":%d}`+"\n", 100+i, i, 400+i)
+	}
+	if err = f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err := OpenWindow(dir, 120, false, 120)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	gs, err := s.Groups(20, nil)
+	if err != nil || len(gs) != 1 {
+		t.Fatal(gs, err)
+	}
+	ev, err := s.Evidence(gs[0].Key)
+	if err != nil || len(ev.Paths) != 20 || len(ev.Statuses) != 12 || len(ev.Peers) != 4 {
+		t.Fatal(ev, err)
+	}
+	for i, p := range ev.Paths {
+		if p.Path != fmt.Sprintf("/docs/item%02d", i) {
+			t.Fatal("unstable path sample", ev.Paths)
+		}
+	}
+	for i := range 12 {
+		if ev.Statuses[400+i] != 1 {
+			t.Fatal("unstable status sample", ev.Statuses)
+		}
+	}
+	for i, p := range ev.Peers {
+		if p.IP != fmt.Sprintf("192.0.2.%d", 100+i) {
+			t.Fatal("unstable peer sample", ev.Peers)
+		}
+	}
+}
