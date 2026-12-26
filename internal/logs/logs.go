@@ -14,8 +14,9 @@ import (
 )
 
 const (
-	Day    = 86400
-	Window = 600
+	Day           = 86400
+	Window        = 600
+	ReviewHorizon = 1200 // Freshness and approval lifetime are independent of scan cadence.
 )
 
 type Key struct {
@@ -85,6 +86,7 @@ type Hit struct {
 type Snapshot struct {
 	db    *sql.DB
 	End   int64
+	width int64
 	spill string
 }
 
@@ -100,7 +102,28 @@ const jsonSchema = `{ts:'VARCHAR',host:'VARCHAR',client_ip:'VARCHAR','asn':'UINT
  path_template:'VARCHAR',status:'USMALLINT',ua:'VARCHAR',matched_rule:'VARCHAR',
  action:'VARCHAR','release':'BOOLEAN'}`
 
-func Open(dir string, end int64, recent bool) (snap *Snapshot, err error) {
+func Open(dir string, end int64, recent bool) (*Snapshot, error) {
+	return OpenWindow(dir, end, recent, Window)
+}
+
+// WindowWidth keeps zero-valued Go configs compatible. Each supported width
+// partitions a UTC day exactly, including the seven historical comparisons.
+func WindowWidth(seconds int64) (int64, error) {
+	switch seconds {
+	case 0:
+		return Window, nil
+	case 60, 120, 300, 600:
+		return seconds, nil
+	default:
+		return 0, fmt.Errorf("analysis window must be 60, 120, 300 or 600 seconds")
+	}
+}
+
+func OpenWindow(dir string, end int64, recent bool, seconds int64) (snap *Snapshot, err error) {
+	width, err := WindowWidth(seconds)
+	if err != nil {
+		return nil, err
+	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
@@ -130,7 +153,7 @@ func Open(dir string, end int64, recent bool) (snap *Snapshot, err error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	s := &Snapshot{db: db, End: end}
+	s := &Snapshot{db: db, End: end, width: width}
 	defer func() {
 		if err != nil {
 			s.Close()
@@ -173,7 +196,7 @@ func Open(dir string, end int64, recent bool) (snap *Snapshot, err error) {
 			}
 		}
 	}
-	start := end - Window
+	start := end - width
 	low := start - 28*Day
 	if recent {
 		low = end - 2100
@@ -224,7 +247,7 @@ func query[T any](s *Snapshot, q string, args ...any) ([]T, error) {
 }
 
 func (s *Snapshot) Profile(days int) (p Profile, err error) {
-	start := s.End - Window
+	start := s.End - s.width
 	p.Sites, err = query[Site](s, `SELECT host,min(ts) AS oldest,max(ts) AS newest,
  count(DISTINCT floor((ts-?)/86400)) FILTER(WHERE ts>=? AND ts<?) AS days,
  count(*) AS requests FROM logs GROUP BY host ORDER BY host`, start, start-int64(days)*Day, start)
@@ -253,7 +276,7 @@ func (s *Snapshot) Trends() ([]Trend, error) {
 
 func (s *Snapshot) Groups(minimum int, scripts []string) ([]Group, error) {
 	end := float64(s.End) - 0.000001
-	return query[Group](s, anomalies, end, s.End-Window-7*Day, end, scripts, minimum, minimum)
+	return query[Group](s, anomalies, end, s.End-s.width-7*Day, end, s.width, scripts, minimum, minimum)
 }
 
 func (s *Snapshot) Evidence(k Key) (ev Evidence, err error) {

@@ -23,6 +23,13 @@ func TestZeek(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	short, err := ZeekWindow(path, 0, 120)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := short["full_windows"].([]map[string]int64); len(got) != 5 || got[4]["requests"] != 120 || got[4]["end"] != 601 {
+		t.Fatal(short)
+	}
 	windows := res["full_windows"].([]map[string]int64)
 	if len(windows) != 1 || windows[0]["missing_ja4"] != 1 || windows[0]["requests"] != 600 || res["skipped"] != 1 {
 		t.Fatal(res)

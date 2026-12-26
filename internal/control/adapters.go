@@ -25,10 +25,13 @@ type GatewayAdapter interface {
 	Replace(now int64, rules []Rule, samples []Sample) error
 }
 
-type DuckDB struct{ Dir string }
+type DuckDB struct {
+	Dir           string
+	WindowSeconds int64
+}
 
 func (s DuckDB) Open(end int64, recent bool) (TrafficWindow, error) {
-	return logs.Open(s.Dir, end, recent)
+	return logs.OpenWindow(s.Dir, end, recent, s.WindowSeconds)
 }
 
 type Caddy struct{ Admin string }

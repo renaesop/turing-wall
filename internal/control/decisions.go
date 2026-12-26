@@ -19,7 +19,7 @@ var denied = errors.New("action unavailable, expired or not approved by replay")
 func (c *Control) ready(p logs.Profile, host string, now int64) bool {
 	for _, s := range p.Sites {
 		age := float64(now) - s.Newest
-		if (host == "" || s.Host == host) && s.Days >= c.cfg.Days && s.Newest-s.Oldest >= float64(c.cfg.Days*logs.Day) && age >= 0 && age <= 2*logs.Window {
+		if (host == "" || s.Host == host) && s.Days >= c.cfg.Days && s.Newest-s.Oldest >= float64(c.cfg.Days*logs.Day) && age >= 0 && age <= logs.ReviewHorizon {
 			return true
 		}
 	}
@@ -200,7 +200,7 @@ func (c *Control) decide(op, id string, now int64, auto bool, slackUser string) 
 	if !e.CanChallenge() || (op == "block" || auto && op == "challenge") && !e.StrongEvidence() {
 		return denied
 	}
-	if op == "benign" || e.Status != "pending" || e.Replay == nil || !e.Replay.Passed || !e.Replay.Qualifies() || now < e.TS || now-e.TS > 2*logs.Window ||
+	if op == "benign" || e.Status != "pending" || e.Replay == nil || !e.Replay.Passed || !e.Replay.Qualifies() || now < e.TS || now-e.TS > logs.ReviewHorizon ||
 		(mode == "shadow" && op != "shadow") || auto && op == "challenge" && mode != "autonomous" || g.Host == "" {
 		return denied
 	}

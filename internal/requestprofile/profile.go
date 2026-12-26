@@ -52,13 +52,14 @@ type route struct {
 // three. Values, personal identifiers and raw parameter names are not saved.
 type grams map[uint32]uint8
 type Profile struct {
-	Version    int               `json:"version"`
-	Samples    int               `json:"samples"`
-	Paths      grams             `json:"paths"`
-	Keys       grams             `json:"names"`
-	Values     grams             `json:"values"`
-	Routes     map[string]*route `json:"routes"`
-	fieldCount int
+	Calibration *Calibration      `json:"calibration,omitempty"`
+	Version     int               `json:"version"`
+	Samples     int               `json:"samples"`
+	Paths       grams             `json:"paths"`
+	Keys        grams             `json:"names"`
+	Values      grams             `json:"values"`
+	Routes      map[string]*route `json:"routes"`
+	fieldCount  int
 }
 
 func New() *Profile {
@@ -176,6 +177,9 @@ func (p *Profile) Observe(x Input) error {
 	for _, f := range r.fields {
 		p.Keys.inspect(f.name, true)
 		p.Values.inspect(f.value, true)
+		if p.Calibration != nil {
+			p.Calibration.inspect(f.value, true)
+		}
 		if rt == nil {
 			continue
 		}
@@ -192,6 +196,9 @@ func (p *Profile) Observe(x Input) error {
 		for i := 0; i < len(f.value); i++ {
 			v.Seen.add(class(f.value[i]))
 		}
+	}
+	if p.Calibration != nil && len(p.Calibration.Patterns) > maxFeatures {
+		return errors.New("too many calibration patterns")
 	}
 	if len(p.Paths)+len(p.Keys)+len(p.Values) > maxFeatures {
 		return errors.New("too many distinct training features")
@@ -216,31 +223,45 @@ func (p *Profile) Finish() error {
 // Match returns only a static reason, never request content. Oversized or
 // unsupported data leaves the independent CRS decision intact.
 func (p *Profile) Match(x Input) string {
+	reason, _ := p.Assess(x)
+	return reason
+}
+
+// Assess distinguishes a supported, ordinary request from one outside the
+// model's limits. Only the former can corroborate a familiar rule match.
+func (p *Profile) Assess(x Input) (string, bool) {
 	r, ok := parse(x)
 	if !ok {
-		return ""
+		return "", false
 	}
 	rt := p.Routes[r.route]
 	if rt != nil && !rt.Layouts[r.layout] {
-		return "parameter_layout"
+		return "parameter_layout", true
 	}
+	novel := 0
 	rare := p.Paths.inspect(r.path, false)
 	for _, f := range r.fields {
 		if rt != nil {
 			if v := rt.Fields[f.key]; v != nil && v.Count >= minRoute {
 				for i := 0; i < len(f.value); i++ {
 					if !v.Seen.contains(class(f.value[i])) {
-						return "field_character_class"
+						return "field_character_class", true
 					}
 				}
 			}
 		}
+		if p.Calibration != nil {
+			novel += p.Calibration.inspect(f.value, false)
+		}
 		rare += p.Keys.inspect(f.name, false) + p.Values.inspect(f.value, false)
 	}
 	if rare >= rareLimit {
-		return "unusual_syntax"
+		return "unusual_syntax", true
 	}
-	return ""
+	if novel >= 10 {
+		return "unseen_value_sequences", true
+	}
+	return "", true
 }
 
 func (p *Profile) Write(w io.Writer) error {
@@ -263,7 +284,7 @@ func Read(r io.Reader) (*Profile, error) {
 	limited := &io.LimitedReader{R: r, N: maxFile + 1}
 	dec := json.NewDecoder(limited)
 	dec.DisallowUnknownFields()
-	if dec.Decode(&p) != nil || dec.Decode(new(any)) != io.EOF || limited.N == 0 || p.Version != 1 ||
+	if dec.Decode(&p) != nil || dec.Decode(new(any)) != io.EOF || limited.N == 0 || !p.validCalibration() ||
 		p.Samples < minSamples || len(p.Paths) == 0 || p.Keys == nil || p.Values == nil || p.Routes == nil ||
 		len(p.Routes) > maxRoutes || len(p.Paths)+len(p.Keys)+len(p.Values) > maxFeatures {
 		return nil, errors.New("invalid request profile")

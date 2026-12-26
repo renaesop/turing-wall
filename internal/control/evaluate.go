@@ -36,7 +36,7 @@ func Evaluate(cfg Config, end int64) ([]Observation, error) {
 		return nil, errors.New("select an explicit model for evaluation")
 	}
 	start := time.Now()
-	s, err := logs.Open(cfg.LogDir, end, false)
+	s, err := logs.OpenWindow(cfg.LogDir, end, false, cfg.WindowSeconds)
 	if err != nil {
 		return nil, err
 	}

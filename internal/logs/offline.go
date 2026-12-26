@@ -157,6 +157,14 @@ func Zeek(path string) (map[string]any, error) { return ZeekSample(path, 0) }
 
 // ZeekSample optionally reads a byte prefix ending at the last complete line.
 func ZeekSample(path string, limit int64) (map[string]any, error) {
+	return ZeekWindow(path, limit, Window)
+}
+
+func ZeekWindow(path string, limit, seconds int64) (map[string]any, error) {
+	width, err := WindowWidth(seconds)
+	if err != nil {
+		return nil, err
+	}
 	if limit < 0 {
 		return nil, errors.New("byte limit must be nonnegative")
 	}
@@ -221,8 +229,8 @@ func ZeekSample(path string, limit int64) (map[string]any, error) {
 		return nil, err
 	}
 	windows := []map[string]int64{}
-	for end := int64(first) + Window; float64(end) <= last; end += Window {
-		s, err := Open(dir, end, false)
+	for end := int64(first) + width; float64(end) <= last; end += width {
+		s, err := OpenWindow(dir, end, false, width)
 		if err != nil {
 			return nil, err
 		}
@@ -244,5 +252,5 @@ func ZeekSample(path string, limit int64) (map[string]any, error) {
 		}
 		windows = append(windows, map[string]int64{"end": end, "requests": count, "candidates": int64(len(groups)), "missing_ja4": missing})
 	}
-	return map[string]any{"usable": n, "skipped": skipped, "span_seconds": int64(last - first), "full_windows": windows}, nil
+	return map[string]any{"usable": n, "skipped": skipped, "span_seconds": int64(last - first), "window_seconds": width, "full_windows": windows}, nil
 }

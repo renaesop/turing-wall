@@ -62,6 +62,12 @@ func config() (control.Config, error) {
 	if c.Min, err = strconv.Atoi(env("MIN_REQUESTS", "20")); err != nil {
 		return c, err
 	}
+	if c.WindowSeconds, err = strconv.ParseInt(env("ANALYSIS_WINDOW_SECONDS", "600"), 10, 64); err != nil || c.WindowSeconds <= 0 {
+		return c, errors.New("invalid ANALYSIS_WINDOW_SECONDS")
+	}
+	if _, err = logs.WindowWidth(c.WindowSeconds); err != nil {
+		return c, err
+	}
 	c.Sampling, err = strconv.ParseBool(env("SAMPLING_ENABLED", "false"))
 	return c, err
 }
@@ -91,8 +97,9 @@ func run() error {
 				fs.StringVar(&site, "site", "", "trace host alias for background traffic")
 			} else {
 				fs.StringVar(&dir, "logs", "", "isolated metadata directory")
-				fs.Int64Var(&end, "end", 0, "exclusive end of a ten-minute window, in Unix seconds")
+				fs.Int64Var(&end, "end", 0, "exclusive end of the analysis window, in Unix seconds")
 			}
+			width := fs.Int64("window-seconds", logs.Window, "analysis window in seconds (60, 120, 300 or 600)")
 			model := fs.Bool("with-model", false, "send masked candidates to the explicitly selected reviewer")
 			top := fs.Int("top", 5, "maximum number of candidates")
 			if err := fs.Parse(os.Args[2:]); err != nil {
@@ -104,7 +111,13 @@ func run() error {
 			if !timeline && (fs.NArg() != 0 || dir == "" || end <= 0) {
 				return errors.New("use evaluate --logs DIR --end UNIX [--with-model]")
 			}
-			cfg := control.Config{LogDir: dir, Days: 7, Top: *top, Min: 20}
+			if *width <= 0 {
+				return errors.New("invalid analysis window")
+			}
+			if _, err := logs.WindowWidth(*width); err != nil {
+				return err
+			}
+			cfg := control.Config{WindowSeconds: *width, LogDir: dir, Days: 7, Top: *top, Min: 20}
 			if *model {
 				cfg.ModelURL = os.Getenv("LLM_BASE_URL")
 				cfg.Model = os.Getenv("LLM_MODEL")
@@ -128,6 +141,7 @@ func run() error {
 			zeek := fs.String("zeek", "", "Zeek HTTP JSON log")
 			expr := fs.String("expression", "", "restricted CEL expression")
 			labeled := fs.String("labeled", "", "normalized labeled JSON file")
+			width := fs.Int64("window-seconds", logs.Window, "Zeek window in seconds (60, 120, 300 or 600)")
 			limit := fs.Int64("limit-bytes", 0, "read complete Zeek lines in this byte prefix")
 			if err := fs.Parse(os.Args[2:]); err != nil {
 				return err
@@ -138,7 +152,7 @@ func run() error {
 					inputs++
 				}
 			}
-			if inputs != 1 || *zeek != "" && *expr != "" || *zeek == "" && *limit != 0 || *labeled != "" && *expr == "" || fs.NArg() != 0 {
+			if *width <= 0 || *width != logs.Window && *zeek == "" || inputs != 1 || *zeek != "" && *expr != "" || *zeek == "" && *limit != 0 || *labeled != "" && *expr == "" || fs.NArg() != 0 {
 				return errors.New("choose --normal DIR [--expression CEL], --zeek FILE [--limit-bytes N], or --labeled FILE --expression CEL")
 			}
 			var result map[string]any
@@ -148,7 +162,7 @@ func run() error {
 			} else if *labeled != "" {
 				result, err = logs.Labeled(*labeled, *expr)
 			} else {
-				result, err = logs.ZeekSample(*zeek, *limit)
+				result, err = logs.ZeekWindow(*zeek, *limit, *width)
 			}
 			if err != nil {
 				return err

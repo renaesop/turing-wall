@@ -15,6 +15,7 @@ import (
 )
 
 type Config struct {
+	WindowSeconds                                                                           int64
 	SlackSecret, SlackTeam, PagerDutyKey                                                    string
 	SlackApprovers                                                                          []string
 	Token, LogDir, StateDB, Admin, Console, Webhook, WebhookKind, ModelURL, Model, ModelKey string
@@ -67,7 +68,7 @@ type Audit struct {
 }
 
 func New(cfg Config) (*Control, error) {
-	return NewWithAdapters(cfg, DuckDB{Dir: cfg.LogDir}, Caddy{Admin: cfg.Admin})
+	return NewWithAdapters(cfg, DuckDB{Dir: cfg.LogDir, WindowSeconds: cfg.WindowSeconds}, Caddy{Admin: cfg.Admin})
 }
 
 func NewWithAdapters(cfg Config, storage Storage, gateway GatewayAdapter) (*Control, error) {
@@ -79,6 +80,9 @@ func NewWithAdapters(cfg Config, storage Storage, gateway GatewayAdapter) (*Cont
 	}
 	if cfg.Days < 7 || cfg.Days > 28 || cfg.Top < 1 || cfg.Top > 20 || cfg.Min < 5 {
 		return nil, errors.New("invalid SHADOW_DAYS, TOP_N or MIN_REQUESTS")
+	}
+	if _, err := logs.WindowWidth(cfg.WindowSeconds); err != nil {
+		return nil, err
 	}
 	if err := validateAlerts(cfg); err != nil {
 		return nil, err

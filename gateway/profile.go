@@ -4,10 +4,12 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/corazawaf/coraza/v3/experimental/plugins"
 	"github.com/corazawaf/coraza/v3/experimental/plugins/plugintypes"
+	"github.com/corazawaf/coraza/v3/types"
 	"github.com/renaesop/turing-wall/internal/requestprofile"
 )
 
@@ -20,12 +22,12 @@ type profileRule struct {
 
 func newProfileRule(options plugintypes.OperatorOptions) (plugintypes.Operator, error) {
 	mode, path, ok := strings.Cut(options.Arguments, " ")
-	if !ok || path == "" || (mode != "shadow" && mode != "enforce") {
-		return nil, errors.New("expected shadow or enforce and a profile path")
+	if !ok || path == "" || (mode != "shadow" && mode != "enforce" && mode != "precision") {
+		return nil, errors.New("expected shadow, enforce or precision and a profile path")
 	}
 	rule := &profileRule{mode: mode}
 	if path == "off" {
-		if mode == "enforce" {
+		if mode != "shadow" {
 			return nil, errors.New("enforcement requires a request profile")
 		}
 		return rule, nil
@@ -39,10 +41,13 @@ func newProfileRule(options plugintypes.OperatorOptions) (plugintypes.Operator, 
 	if err != nil {
 		return nil, err
 	}
+	if mode == "precision" && rule.model.Calibration == nil {
+		return nil, errors.New("precision requires a calibrated profile")
+	}
 	return rule, nil
 }
 
-// Run after CRS on the same buffered transaction. Do not read the HTTP
+// Run before the CRS blocking evaluation on the same buffered transaction. Do not read the HTTP
 // stream again, change the request, or turn raw values into log messages.
 func (r *profileRule) Evaluate(tx plugintypes.TransactionState, method string) bool {
 	if r.model == nil {
@@ -53,11 +58,48 @@ func (r *profileRule) Evaluate(tx plugintypes.TransactionState, method string) b
 	if strings.EqualFold(v.RequestBodyProcessor().Get(), "URLENCODED") {
 		x.Form = v.RequestBody().Get()
 	}
-	reason := r.model.Match(x)
+	reason, ok := r.model.Assess(x)
+	if !ok {
+		return false
+	}
 	if reason == "" {
+		if r.model.Calibration != nil && r.mode != "enforce" {
+			r.reviewCapture(tx, x)
+		}
 		return false
 	}
 	v.TX().Set("tw_profile_reason", []string{reason})
 	slog.Info("turing_wall request profile match", "mode", r.mode, "reason", reason)
-	return r.mode == "enforce"
+	return r.mode != "shadow"
+}
+
+// Keep the original score and evidence. In precision mode a single
+// recognized signal can be one point below the interruption threshold for
+// this transaction. Shadow mode only records the counterfactual decision.
+func (r *profileRule) reviewCapture(tx plugintypes.TransactionState, x requestprofile.Input) {
+	v := tx.Variables()
+	if v.RequestBodyLength().Get() != strconv.Itoa(len(x.Form)) {
+		return
+	}
+	get := func(k string) string {
+		if got := v.TX().Get(k); len(got) == 1 {
+			return got[0]
+		}
+		return ""
+	}
+	if get("inbound_anomaly_score_pl1") != "5" || get("inbound_anomaly_score_threshold") != "5" {
+		return
+	}
+	history, ok := tx.(interface{ MatchedRules() []types.MatchedRule })
+	if !ok {
+		return
+	}
+	id := r.model.Calibration.Familiar(history.MatchedRules())
+	if id == 0 {
+		return
+	}
+	if r.mode == "precision" {
+		v.TX().Set("inbound_anomaly_score_threshold", []string{"6"})
+	}
+	slog.Info("turing_wall request profile alert", "mode", r.mode, "reason", "recurring_capture", "rule", id)
 }

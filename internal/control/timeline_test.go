@@ -51,7 +51,7 @@ func TestEventTimeReplay(t *testing.T) {
 			}
 		}
 	}
-	if _, _, err := mix(rows, "", "unrelated"); err == nil {
+	if _, _, err := mix(rows, "", "unrelated", logs.Window); err == nil {
 		t.Fatal("background on unrelated host")
 	}
 }
@@ -108,6 +108,29 @@ func TestBadTrace(t *testing.T) {
 		must(t, os.WriteFile(file, []byte(row), 0600))
 		if _, err := readTrace(file); err == nil {
 			t.Fatal("incomplete trace accepted")
+		}
+	}
+}
+
+func TestShortReplayWindows(t *testing.T) {
+	var rows []requestMeta
+	for _, ts := range []float64{299.5, 300} {
+		for range 5 {
+			rows = append(rows, requestMeta{TS: ts, Host: "test", Method: "GET", Path: "/a", Status: 404})
+		}
+	}
+	var out []WindowResult
+	must(t, replayWindows(Config{WindowSeconds: 300, Days: 7, Top: 5, Min: 5}, rows, 0, func(w WindowResult) error { out = append(out, w); return nil }))
+	if len(out) != 2 {
+		t.Fatal(len(out))
+	}
+	for i, w := range out {
+		if w.WindowSeconds != 300 || w.Trace != 5 || len(w.Candidates) != 1 || w.End != int64((i+1)*300) {
+			t.Fatal(w)
+		}
+		c := w.Candidates[0]
+		if c.FirstTraceDelayMS == nil || *c.FirstTraceDelayMS-c.ReadyMS != []int64{500, 300000}[i] {
+			t.Fatal("wrong event time delay")
 		}
 	}
 }

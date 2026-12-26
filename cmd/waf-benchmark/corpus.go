@@ -165,3 +165,44 @@ func (r record) uniform() http.Header {
 	}
 	return h
 }
+
+// A separate client-encoding sensitivity check. Encode literal spaces and
+// stray percent signs once. Preserve all existing escapes and do not touch
+// methods, bodies, parameter boundaries, labels, or the original two tracks.
+func serialized(s string) string {
+	hex := func(b byte) bool { return b >= 'a' && b <= 'f' || b >= 'A' && b <= 'F' || b >= '0' && b <= '9' }
+	var out strings.Builder
+	for i := 0; i < len(s); i++ {
+		switch {
+		case s[i] == '%' && (i+2 >= len(s) || !hex(s[i+1]) || !hex(s[i+2])):
+			out.WriteString("%25")
+		case s[i] == ' ':
+			out.WriteString("%20")
+		default:
+			out.WriteByte(s[i])
+		}
+	}
+	return out.String()
+}
+
+// admitted tests the unmodified request line against Go's HTTP/1 parser.
+// Always account for rejected records in the full uniform totals. Never
+// forward a recorded request or let a parsed URL change the WAF input.
+func (r record) admitted() bool {
+	if strings.ContainsAny(r.method+r.target+r.proto, "\r\n") {
+		return false
+	}
+	var raw bytes.Buffer
+	fmt.Fprintf(&raw, "%s %s %s\r\n", r.method, r.target, r.proto)
+	if err := r.uniform().Write(&raw); err != nil {
+		return false
+	}
+	raw.WriteString("\r\n")
+	raw.WriteString(r.body)
+	req, err := http.ReadRequest(bufio.NewReader(&raw))
+	if err != nil {
+		return false
+	}
+	defer req.Body.Close()
+	return req.RequestURI == r.target && req.Method == r.method && req.Proto == r.proto
+}

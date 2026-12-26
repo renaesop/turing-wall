@@ -103,3 +103,31 @@ func TestRareClassCounts(t *testing.T) {
 		t.Fatal("common class windows were flagged")
 	}
 }
+func TestCalibrationFeatures(t *testing.T) {
+	c := Calibration{Ruleset: ruleset, Patterns: map[uint64]bool{}, Signals: map[string]uint8{}}
+	c.inspect("ABC-123", true)
+	if c.inspect("xyz-999", false) != 0 || c.inspect("xy/9", false) != 2 {
+		t.Fatal("unexpected class boundaries")
+	}
+	p := New()
+	p.Version = 2
+	p.Calibration = &c
+	if !p.validCalibration() {
+		t.Fatal("valid profile rejected")
+	}
+	c.Signals["malformed"] = 1
+	if p.validCalibration() {
+		t.Fatal("untrusted key accepted")
+	}
+	delete(c.Signals, "malformed")
+	c.Ruleset = "unknown"
+	if p.validCalibration() {
+		t.Fatal("other ruleset accepted")
+	}
+	if _, valid := p.Assess(Input{"GET", "/", ""}); !valid {
+		t.Fatal("valid request skipped")
+	}
+	if _, valid := p.Assess(Input{"GET", "", ""}); valid {
+		t.Fatal("unsupported input eligible for calibration")
+	}
+}

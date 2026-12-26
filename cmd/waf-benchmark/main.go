@@ -34,12 +34,21 @@ var datasets = map[string]dataset{
 	"ecml": {"xml_train.txt", []string{"xml_test.txt"}},
 }
 
+type admission struct {
+	Accepted int      `json:"accepted"`
+	Rejected int      `json:"rejected"`
+	Blocked  int      `json:"blocked_after_admission"`
+	Rate     *float64 `json:"blocked_fraction_after_admission"`
+}
+
 type counts struct {
-	Total   int     `json:"total"`
-	Base    int     `json:"base_blocked"`
-	Added   int     `json:"profile_only"`
-	Blocked int     `json:"blocked"`
-	Rate    float64 `json:"blocked_fraction"`
+	HTTP    *admission  `json:"http1,omitempty"`
+	Rules   map[int]int `json:"interruption_rules,omitempty"`
+	Total   int         `json:"total"`
+	Base    int         `json:"base_blocked"`
+	Added   int         `json:"profile_only"`
+	Blocked int         `json:"blocked"`
+	Rate    float64     `json:"blocked_fraction"`
 }
 type report map[string]map[string]*counts
 
@@ -54,6 +63,10 @@ func (r report) add(track, label string, id int) {
 	c.Total++
 	if id != 0 {
 		c.Blocked++
+		if c.Rules == nil {
+			c.Rules = map[int]int{}
+		}
+		c.Rules[id]++
 		if id == 10008 {
 			c.Added++
 		} else {
@@ -63,15 +76,43 @@ func (r report) add(track, label string, id int) {
 	c.Rate = float64(c.Blocked) / float64(c.Total)
 }
 
-func build(rows []record, charset, put string) (coraza.WAF, error) {
-	p := requestprofile.New()
+func (r report) record(label string, source, uniform, encoded int, accepted bool) {
+	r.add("source", label, source)
+	r.add("uniform", label, uniform)
+	r.add("encoded", label, encoded)
+	c := r["uniform"][label]
+	if c.HTTP == nil {
+		c.HTTP = &admission{}
+	}
+	a := c.HTTP
+	if !accepted {
+		a.Rejected++
+		return
+	}
+	a.Accepted++
+	if uniform != 0 {
+		a.Blocked++
+	}
+	rate := float64(a.Blocked) / float64(a.Accepted)
+	a.Rate = &rate
+}
+
+func build(rows []record, charset, put string, precision bool) (coraza.WAF, error) {
+	trainer, err := requestprofile.NewTrainer(precision)
+	if err != nil {
+		return nil, err
+	}
 	for _, r := range rows {
 		if r.label != "Valid" {
 			return nil, errors.New("non-normal record in training split")
 		}
-		if err := p.Observe(r.input()); err != nil {
+		if err := trainer.Observe(r.input()); err != nil {
 			return nil, err
 		}
+	}
+	p, err := trainer.Finish()
+	if err != nil {
+		return nil, err
 	}
 	temp, err := os.MkdirTemp("", "tw-profile-*")
 	if err != nil {
@@ -94,7 +135,11 @@ func build(rows []record, charset, put string) (coraza.WAF, error) {
 	if len(pieces) != 3 || !strings.Contains(pieces[1], "@twProfile") {
 		return nil, errors.New("expected gateway CRS directives")
 	}
-	conf := strings.NewReplacer("{$TW_ALLOW_PUT:0}", put, "{$TW_FORM_CHARSET:utf-8}", charset, "{$TW_PROFILE_MODE:shadow}", "enforce", "{$TW_PROFILE_FILE:off}", path).Replace(pieces[1])
+	mode := "enforce"
+	if precision {
+		mode = "precision"
+	}
+	conf := strings.NewReplacer("{$TW_ALLOW_PUT:0}", put, "{$TW_FORM_CHARSET:utf-8}", charset, "{$TW_PROFILE_MODE:shadow}", mode, "{$TW_PROFILE_FILE:off}", path).Replace(pieces[1])
 	return coraza.NewWAF(coraza.NewWAFConfig().WithRootFS(mergefs.Merge(crs.FS, defaults.FS)).WithDirectives(conf))
 }
 
@@ -143,8 +188,8 @@ func inspect(waf coraza.WAF, r record, uniform bool) (int, error) {
 
 func score(waf coraza.WAF, rows []record, out report) error {
 	type result struct {
-		source, uniform int
-		err             error
+		source, uniform, encoded int
+		err                      error
 	}
 	results := make([]result, len(rows))
 	var wg sync.WaitGroup
@@ -156,6 +201,12 @@ func score(waf coraza.WAF, rows []record, out report) error {
 				one.source, one.err = inspect(waf, rows[index], false)
 				if one.err == nil {
 					one.uniform, one.err = inspect(waf, rows[index], true)
+					one.encoded = one.uniform
+					r := rows[index]
+					r.target = serialized(r.target)
+					if one.err == nil && r.target != rows[index].target {
+						one.encoded, one.err = inspect(waf, r, true)
+					}
 				}
 			}
 		})
@@ -166,17 +217,16 @@ func score(waf coraza.WAF, rows []record, out report) error {
 			return fmt.Errorf("WAF failed on record %d", i+1)
 		}
 		label := rows[i].label
-		out.add("source", label, res.source)
-		out.add("uniform", label, res.uniform)
+		accepted := rows[i].admitted()
+		out.record(label, res.source, res.uniform, res.encoded, accepted)
 		if label != "Valid" {
-			out.add("source", "all_anomalies", res.source)
-			out.add("uniform", "all_anomalies", res.uniform)
+			out.record("all_anomalies", res.source, res.uniform, res.encoded, accepted)
 		}
 	}
 	return nil
 }
 
-func run(root, which, charset, put string) error {
+func run(root, which, charset, put string, precision bool) error {
 	if _, ok := datasets[which]; !ok && which != "all" || root == "" || charset != "utf-8" && charset != "iso-8859-1" {
 		return errors.New("invalid benchmark directory, selection or charset")
 	}
@@ -190,7 +240,7 @@ func run(root, which, charset, put string) error {
 		if err != nil {
 			return err
 		}
-		waf, err := build(train, charset, put)
+		waf, err := build(train, charset, put, precision)
 		if err != nil {
 			return err
 		}
@@ -208,13 +258,14 @@ func run(root, which, charset, put string) error {
 	}
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
-	return enc.Encode(map[string]any{"revision": benchdata.Revision, "allow_put": put == "1", "form_charset": charset, "held_out": reports})
+	return enc.Encode(map[string]any{"precision": precision, "revision": benchdata.Revision, "allow_put": put == "1", "form_charset": charset, "held_out": reports})
 }
 
 func main() {
 	dir := flag.String("waf-dir", "", "local pinned WAF splits")
 	which := flag.String("dataset", "all", "csic, ecml or all")
 	charset := flag.String("form-charset", "utf-8", "utf-8 or iso-8859-1")
+	precision := flag.Bool("precision", false, "calibrate recurring CRS signals on the trusted normal split")
 	allow := flag.Bool("allow-put", false, "evaluate the site with PUT enabled")
 	flag.Parse()
 	if flag.NArg() != 0 {
@@ -226,7 +277,7 @@ func main() {
 		put = "1"
 	}
 	slog.SetDefault(slog.New(slog.DiscardHandler))
-	if err := run(*dir, *which, *charset, put); err != nil {
+	if err := run(*dir, *which, *charset, put, *precision); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

@@ -3,7 +3,7 @@ package logs
 const anomalies = `
 WITH samples AS (
     SELECT *,floor((?-ts)/86400)::INT AS age
-    FROM logs WHERE ts>=? AND ((?-ts) % 86400) < 600
+    FROM logs WHERE ts>=? AND ((?-ts) % 86400) < ?
 ), groups_by_day AS (
     SELECT host,ja4,asn,age,count(*) n,avg((status IN (403,404))::INT) err,
         entropy(path_template) diversity,count(DISTINCT nullif(client_ip,'')) ips,

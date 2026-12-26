@@ -40,7 +40,7 @@ func Template(path string) string {
 	return strings.Join(parts, "/")
 }
 
-// A mapping is discarded after each ten-minute analysis window.
+// A mapping is discarded after each analysis window.
 type Mapping struct {
 	forward map[[2]string]string
 	reverse map[string][2]string

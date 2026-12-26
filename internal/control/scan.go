@@ -226,7 +226,7 @@ func (c *Control) Scan(end int64) error {
 		if _, err := tx.Exec("DELETE FROM events WHERE ts<? AND status!='active'", end-14*logs.Day); err != nil {
 			return err
 		}
-		if _, err := tx.Exec("UPDATE events SET status='stale' WHERE status='pending' AND ts<?", end-2*logs.Window); err != nil {
+		if _, err := tx.Exec("UPDATE events SET status='stale' WHERE status='pending' AND ts<?", end-logs.ReviewHorizon); err != nil {
 			return err
 		}
 		return put(tx, "last_scan", end)
@@ -253,8 +253,9 @@ func (c *Control) Run(ctx context.Context) {
 	}
 	stopped := make(chan struct{})
 	go func() { defer close(stopped); run("monitor", 30*time.Second, c.Maintain) }()
+	width, _ := logs.WindowWidth(c.cfg.WindowSeconds) // validated at construction
 	run("scan", 15*time.Second, func(now int64) error {
-		end := now / logs.Window * logs.Window
+		end := now / width * width
 		last, err := get(c, "last_scan", int64(0))
 		if err != nil || last == end {
 			return err

@@ -11,11 +11,12 @@ func TestConfiguration(t *testing.T) {
 	t.Setenv("SHADOW_DAYS", "14")
 	t.Setenv("SCRIPT_JA4", " first, , second ")
 	t.Setenv("SAMPLING_ENABLED", "true")
+	t.Setenv("ANALYSIS_WINDOW_SECONDS", "300")
 	if err := os.WriteFile(".env", []byte("ADMIN_TOKEN=from-file\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	c, err := config()
-	if err != nil || c.Token != "from-environment" || c.Days != 14 || !c.Sampling || len(c.Scripts) != 2 || c.Scripts[1] != "second" {
+	if err != nil || c.Token != "from-environment" || c.WindowSeconds != 300 || c.Days != 14 || !c.Sampling || len(c.Scripts) != 2 || c.Scripts[1] != "second" {
 		t.Fatal("configuration mismatch")
 	}
 	t.Setenv("TOP_N", "invalid")
@@ -32,6 +33,7 @@ func TestTimelineRequiresExplicitInputs(t *testing.T) {
 	t.Setenv("LLM_MODEL", "")
 	for _, args := range [][]string{
 		{"--trace", "recording", "--normal", "normal"},
+		{"--trace", "recording", "--normal", "normal", "--site", "site", "--window-seconds", "11"},
 		{"--trace", "recording", "--normal", "normal", "--site", "site", "--with-model"},
 	} {
 		os.Args = append([]string{"turing-wall", "timeline"}, args...)

@@ -48,7 +48,8 @@ type Candidate struct {
 }
 
 type WindowResult struct {
-	End int64 `json:"end"`
+	End           int64 `json:"end"`
+	WindowSeconds int64 `json:"window_seconds"`
 	Counts
 	Candidates []Candidate `json:"candidates"`
 }
@@ -82,9 +83,9 @@ func readTrace(path string) ([]requestMeta, error) {
 
 func chronological(a, b requestMeta) int { return cmp.Compare(a.TS, b.TS) }
 
-func mix(trace []requestMeta, root, site string) ([]requestMeta, int64, error) {
+func mix(trace []requestMeta, root, site string, width int64) ([]requestMeta, int64, error) {
 	first, last := trace[0].TS, trace[len(trace)-1].TS
-	start := int64(first) / logs.Window * logs.Window
+	start := int64(first) / width * width
 	if !slices.ContainsFunc(trace, func(r requestMeta) bool { return r.Host == site }) {
 		return nil, 0, errors.New("the background site must occur in the trace")
 	}
@@ -122,7 +123,11 @@ func Timeline(cfg Config, traceFile, normalDir, site string, emit func(WindowRes
 	if err != nil {
 		return err
 	}
-	rows, start, err := mix(trace, normalDir, site)
+	width, err := logs.WindowWidth(cfg.WindowSeconds)
+	if err != nil {
+		return err
+	}
+	rows, start, err := mix(trace, normalDir, site, width)
 	if err != nil {
 		return err
 	}
@@ -130,6 +135,10 @@ func Timeline(cfg Config, traceFile, normalDir, site string, emit func(WindowRes
 }
 
 func replayWindows(cfg Config, rows []requestMeta, start int64, emit func(WindowResult) error) error {
+	width, err := logs.WindowWidth(cfg.WindowSeconds)
+	if err != nil {
+		return err
+	}
 	dir, err := os.MkdirTemp("", "tw-timeline-*")
 	if err != nil {
 		return err
@@ -143,8 +152,8 @@ func replayWindows(cfg Config, rows []requestMeta, start int64, emit func(Window
 	defer f.Close()
 	buf := bufio.NewWriter(f)
 	enc := json.NewEncoder(buf)
-	for end := start + logs.Window; len(rows) > 0; end += logs.Window {
-		w := WindowResult{End: end, Candidates: []Candidate{}}
+	for end := start + width; len(rows) > 0; end += width {
+		w := WindowResult{End: end, WindowSeconds: width, Candidates: []Candidate{}}
 		counts := map[string]Counts{}
 		times := map[string][]float64{}
 		// Materialize only the prefix available at this exclusive cutoff.
@@ -154,7 +163,7 @@ func replayWindows(cfg Config, rows []requestMeta, start int64, emit func(Window
 			if err := enc.Encode(r); err != nil {
 				return err
 			}
-			if r.TS < float64(end-logs.Window) {
+			if r.TS < float64(end-width) {
 				continue
 			}
 			w.Counts.add(r)

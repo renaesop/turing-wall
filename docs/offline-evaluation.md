@@ -45,7 +45,7 @@ The recorder and sensor write separate `artex/records.jsonl` and `zeek/records.j
 
 Check `benchmark-manifest.json` for input digests, totals, emitted counts and skipped rows by reason. The tool recognizes the published v1.1.0 recorder export by its SHA-256 digest. A different digest is recorded as a generic ARTEX input. An existing destination is left untouched.
 
-Pass the staged `waf/` directory to `offline --normal` for the normal-only projection below. Use `evaluate --logs` with one staged JSONL directory at a time for a ten-minute window. Raw benchmark files retain their original labels and splits for separate WAF scoring.
+Pass the staged `waf/` directory to `offline --normal` for the normal-only projection below. Use `evaluate --logs` with one staged JSONL directory at a time. The `evaluate`, `timeline` and `offline --zeek` commands accept `--window-seconds` of 60, 120, 300 or 600, defaulting to 600. Use 300 to match a new installation. Raw benchmark files retain their original labels and splits for separate WAF scoring.
 
 ## Measure WAF detection and false positives
 
@@ -58,11 +58,13 @@ CGO_ENABLED=0 go run -mod=readonly ./cmd/waf-benchmark \
 
 The command checks file sizes and digests, fits a separate [request profile](operations.md#request-profiles) on each normal training split and freezes it before scoring test records. It loads the gateway's embedded Coraza and CRS rules using the directives in `gateway/Caddyfile` and enables profile enforcement only in memory for evaluation. It uses no network, LLM, live gateway or persistent model. A parsing or engine error fails the run.
 
-Each test request goes through the request phases twice. The `source` track retains recorded header fields. The `uniform` track keeps the method, target, body and applicable content type, supplies standard Host, User-Agent and Accept fields and recalculates the length. Both are logical transactions. Some original headers would be rejected by an HTTP parser. Report both tracks, particularly for ECML where the original header fields can dominate the classification.
+The benchmark reports three views over exactly the same test records. The `source` track retains recorded header fields. The `uniform` track keeps the method, target, body and applicable content type, supplies standard Host, User-Agent and Accept fields and recalculates the length. The `encoded` view applies the same headers and additionally encodes literal spaces and stray percent signs in the target, as a client constructing a URL would. It preserves valid escapes. Identical transactions reuse their `uniform` result. This is a separate sensitivity analysis. The gateway never makes these edits. All three are logical transactions. Some original headers would be rejected by an HTTP parser. Report all three tracks, particularly for ECML where the original header fields can dominate the classification.
 
 - Read `all_anomalies.blocked_fraction` as detection rate and `Valid.blocked_fraction` as the false-positive rate. Both use the full matching class as denominator. The per-class anomalies are already included in `all_anomalies`.
 - `base_blocked` counts interruptions before the profile. `profile_only` counts additional interruptions by rule 10008. Add them to obtain `blocked`. Misses equal `total - blocked`.
 - Select `-dataset csic` or `-dataset ecml` for one corpus. The default site settings are strict UTF-8 and no PUT. The options `-form-charset iso-8859-1` and `-allow-put` measure different site contracts. Change only a capability the intended service actually supports.
+- The `http1` breakdown under `uniform` applies Go’s `http.ReadRequest` to each original request line with uniform headers. It separates records rejected before a gateway handler could run. The conditional rate uses accepted requests only. Full-class totals still include every record. `interruption_rules` counts the rule that interrupted each transaction, without saving request values.
+- Add `-precision` to fit and evaluate the opt-in calibration in memory. It uses only the trusted normal training split. Compare with a separate run using the same site settings and no calibration. In this mode `base_blocked` includes the effect of calibration on CRS scoring.
 
 These public corpora are development benchmarks. Their scores do not estimate production accuracy or ARTEX recall. Validate a deployment candidate on independent traffic before enforcement.
 
@@ -79,9 +81,9 @@ The ECML/PKDD files are in `ecml_pkdd/dataset_ecml_pkdd_train_test/`. Only `clas
 
 ## Zeek logs
 
-[ARTEX vs Mizan Chain](https://huggingface.co/datasets/r3nzsec/air-ds-2026-001-artex-mizan-chain) by Renzon Cruz (AIR-DS-2026-001 v1.1.0) is licensed under CC BY-NC 4.0 for noncommercial use. Where authorized, use `Network Logs & PCAPs/20261206T1848Z/zeek/pcap-20261206T1848Z-web01/http.log`. Analyze one Zeek JSON observation point at a time to avoid duplicates. Results cover complete ten-minute windows only. Missing responses, fingerprints, or labels limit conclusions about accuracy. This repository does not distribute datasets, credentials, forensic archives, or models.
+[ARTEX vs Mizan Chain](https://huggingface.co/datasets/r3nzsec/air-ds-2026-001-artex-mizan-chain) by Renzon Cruz (AIR-DS-2026-001 v1.1.0) is licensed under CC BY-NC 4.0 for noncommercial use. Where authorized, use `Network Logs & PCAPs/20261206T1848Z/zeek/pcap-20261206T1848Z-web01/http.log`. Analyze one Zeek JSON observation point at a time to avoid duplicates. Results cover complete windows only. Missing responses, fingerprints, or labels limit conclusions about accuracy. This repository does not distribute datasets, credentials, forensic archives, or models.
 
-The byte limit above selects complete lines in the first 2,400,000 bytes. Omit it for the whole file. Each ten-minute window starts from the earliest valid timestamp rounded down to an integer second. The evaluator removes queries and replaces hosts, IPs and private path segments with aliases before staging metadata.
+The byte limit above selects complete lines in the first 2,400,000 bytes. Omit it for the whole file. The first window starts from the earliest valid timestamp rounded down to an integer second. The evaluator removes queries and replaces hosts, IPs and private path segments with aliases before staging metadata.
 
 ## Labeled traffic
 
@@ -101,14 +103,14 @@ Use the recorder JSONL from `prepare-benchmarks` and the four verified normal sp
 ```sh
 bin/turing-wall timeline \
   --trace "$HOME/tw-recordings/artex/records.jsonl" \
-  --normal "$HOME/tw-benchmarks/waf" --site host_1
+  --normal "$HOME/tw-benchmarks/waf" --site host_1 --window-seconds 300
 ```
 
 The command sorts the trace by event time with stable ties. It projects both streams to timestamp, site, method, query-free path and status. It preserves every recorded site's alias. The normal corpora lack observed arrival times and responses. Each split retains its order and uses uniformly spaced arrivals with an assumed 200 response. Training fills the seven days preceding the first UTC window. Held-out normal traffic spans the trace. This is a simulated workload. Its request rate depends on trace duration.
 
-Ten-minute windows run sequentially in accelerated event time, including the partial windows at both ends. A record at the exclusive cutoff belongs to the next window. Only the prefix available at each cutoff reaches DuckDB. Source labels stay outside the detector and model. No recorded request goes to an HTTP service. A temporary local directory holds the projected prefix until the run finishes.
+Fixed-duration windows run sequentially in accelerated event time, including the partial windows at both ends. A record at the exclusive cutoff belongs to the next window. Only the prefix available at each cutoff reaches DuckDB. Source labels stay outside the detector and model. No recorded request goes to an HTTP service. A temporary local directory holds the projected prefix until the run finishes.
 
-Each JSONL output row gives one window's exclusive Unix `end`, `trace` and `normal` counts, plus the selected `candidates`. A group's source counts describe membership. When identifiers are missing, normal and recorder rows can share a single group. Never count its entire membership as detected attacks or false blocks. For measured false positives, use normal labels and actual rule hits.
+Each JSONL output row gives one window's `window_seconds`, exclusive Unix `end`, `trace` and `normal` counts, plus the selected `candidates`. A group's source counts describe membership. When identifiers are missing, normal and recorder rows can share a single group. Never count its entire membership as detected attacks or false blocks. For measured false positives, use normal labels and actual rule hits.
 
 - `band`, `assessment`, `confidence`, `disputed`, `status` and `reason` distinguish scored, observed, failed and manually reviewed cases. See the [decision policy](operations.md#confidence-and-review).
 - `review_ms` measures the parallel assessments together. `analysis_ms` includes evidence extraction and any drafting and rule replay. `ready_ms` also includes snapshot preparation and earlier candidates in the same window.
