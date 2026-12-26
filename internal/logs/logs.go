@@ -36,6 +36,19 @@ type Group struct {
 	RecentCount                                      int64  `json:"recent_count"`
 	DaysSeen                                         int64  `json:"days_seen"`
 	DailyPeak                                        int64  `json:"daily_peak"`
+	NeighboringErrors                                int64  `json:"neighboring_errors"`
+	NeighboringFaults                                int64  `json:"neighboring_faults"`
+	ServerErrors, Writes                             int64
+	PriorN                                           int64 `json:"prior_n"`
+	PriorWindows                                     int64 `json:"prior_windows"`
+	Prior4xx                                         int64 `json:"prior_4xx"`
+	Prior5xx                                         int64 `json:"prior_5xx"`
+	PriorWrites                                      int64 `json:"prior_writes"`
+	PriorPaths                                       int64 `json:"prior_paths"`
+	MixedPaths                                       int64 `json:"mixed_paths"`
+	MixedStatusPaths                                 int64 `json:"recovered_paths"`
+	DirectoryWalk                                    bool  `json:"directory_walk"`
+	Standard, Recurring, Cluster                     bool
 	Normal                                           float64
 	Err, Baseline, Score                             float64
 	Successful, Proportional                         bool
@@ -46,6 +59,15 @@ type Group struct {
 	Scan, Spread, Mismatch                           bool
 	Endpoint                                         string
 }
+
+func (g Group) IsFamily() bool { return strings.HasPrefix(g.Scope, FamilyPrefix) }
+
+// ReviewOnly excludes signals without independent, current-window evidence
+// and groups whose new partition is intended only for investigation.
+func (g Group) ReviewOnly() bool {
+	return (!g.Standard && (g.Recurring || g.Cluster)) || g.IsFamily() || g.Scope == Isolated
+}
+
 type Site struct {
 	Host           string
 	Oldest, Newest float64
@@ -285,14 +307,15 @@ func (s *Snapshot) Trends() ([]Trend, error) {
 }
 
 func (s *Snapshot) Groups(minimum int, scripts []string) ([]Group, error) {
-	if _, err := s.db.Exec(routeScopes, s.End-s.width, s.End-s.width-600, minimum, minimum, minimum); err != nil {
+	cutoff := s.End - s.width
+	if _, err := s.db.Exec(routeScopes, cutoff, cutoff-Lookback, minimum); err != nil {
 		return nil, err
 	}
 	if _, err := s.db.Exec(reviewWindow); err != nil {
 		return nil, err
 	}
 	end := float64(s.End) - 0.000001
-	return query[Group](s, anomalies, end, s.End-s.width-7*Day, end, s.width, scripts, minimum, s.width, minimum)
+	return query[Group](s, anomalies, cutoff, cutoff-Lookback, s.width, minimum, end, cutoff-7*Day, end, s.width, scripts, minimum)
 }
 
 func (s *Snapshot) Evidence(k Key) (ev Evidence, err error) {

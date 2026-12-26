@@ -47,9 +47,17 @@
 <code>{{or .Group.JA4 "No JA4 available"}}</code>
 {{if .Group.Endpoint}}<p>Route spike on {{.Group.Endpoint}} · {{.Group.Volume}} requests · {{printf "%.1f" .Group.Normal}} expected</p>{{end}}
 {{if .Group.WindowSeconds}}<p>{{.Group.WindowSeconds}} s window · {{.Group.Active}} active seconds · {{.Group.Peak}} req/s peak · {{.Group.DistinctRoutes}} routes · {{.Group.ClientErrors}} client errors · {{.Group.DailyPeak}} requests at most in the seven matching slots</p>{{end}}
-{{if eq .Group.Scope "established"}}<p>Established routes seen on at least three prior days</p>{{else if .Group.Scope}}<p>Grouped by method and route · {{.Group.HistoryCount}} requests across {{.Group.DaysSeen}} of the previous seven days · {{.Group.RecentCount}} in the last ten minutes</p>{{end}}
+{{if eq .Group.Scope "established"}}<p>Established routes seen on at least three prior days</p>{{else if .Group.IsFamily}}<p>Related paths sharing a first segment · client identity unavailable</p>{{else if eq .Group.Scope "isolated"}}<p>Isolated successful requests on new routes</p>{{else if .Group.Scope}}<p>Grouped by method and route · {{.Group.HistoryCount}} requests across {{.Group.DaysSeen}} of the previous seven days · {{.Group.RecentCount}} in the last ten minutes</p>{{end}}
+{{if or .Group.PriorN .Group.Cluster .Group.Recurring}}
+<h3>Linked activity</h3>
+<p>Current window · {{.Group.N}} requests · {{.Group.Writes}} writes · {{.Group.ClientErrors}} client errors · {{.Group.ServerErrors}} server errors</p>
+{{if .Group.PriorN}}<p>Previous ten minutes · {{.Group.PriorN}} requests over {{.Group.PriorWindows}} time slots · {{.Group.PriorPaths}} routes · {{.Group.PriorWrites}} writes · {{.Group.Prior4xx}} client errors · {{.Group.Prior5xx}} server errors</p>{{end}}
+<p>Across both periods · {{.Group.MixedPaths}} routes with reads and writes · {{.Group.MixedStatusPaths}} routes with successes and errors</p>
+{{if .Group.DirectoryWalk}}<p>A directory path returned a success response. Other paths under the same first segment and at least one error were observed.</p>{{end}}
+<small>Broader site and identity context · {{.Group.NeighboringErrors}} routes with client errors · {{.Group.NeighboringFaults}} server errors. Other clients may contribute. Only current requests count toward this event.</small>
+{{end}}
 <p>Confidence {{.Band}}{{if .Disputed}} · disputed{{end}}{{if ne .Band "unrated"}} · {{pct .Confidence}} combined · {{pct .Assessment.Malicious}} malicious · {{pct .Assessment.Benign}} benign</p>
-<small>{{if .Arbitration}}Median of malicious, one minus benign and independent review. Manual inspection only.{{else}}Lower of the malicious score and one minus the benign score.{{end}} Signals{{if .Group.Scan}} · error rate{{end}}{{if .Group.Spread}} · path diversity{{end}}{{if .Group.Mismatch}} · fingerprint mismatch{{end}}{{if .Group.Endpoint}} · route spike{{end}}</small>{{else}}</p>{{end}}
+<small>{{if .Arbitration}}Median of malicious, one minus benign and independent review. Manual inspection only.{{else}}Lower of the malicious score and one minus the benign score.{{end}} Signals{{if .Group.Recurring}} · cross-window activity{{end}}{{if .Group.Cluster}} · related requests{{end}}{{if .Group.Scan}} · error rate{{end}}{{if .Group.Spread}} · path diversity{{end}}{{if .Group.Mismatch}} · fingerprint mismatch{{end}}{{if .Group.Endpoint}} · route spike{{end}}</small>{{else}}</p>{{end}}
 <div class="split reviews"><div><label>Threat assessment</label><p>{{or .Red "No assessment"}}</p></div><div><label>Operations review</label><p>{{or .Ops "No assessment"}}</p></div></div>
 {{if .Arbitration}}<label>Independent review · {{pct .Arbitration}}</label><p>{{.ArbiterReason}}</p>{{end}}
 {{with .Replay}}<h3>Seven-day replay</h3><p>Historical overlap {{rate .FP .History}} ({{.FP}}/{{.History}}) · Cluster coverage {{rate .TP .Cluster}} ({{.TP}}/{{.Cluster}})</p>{{end}}

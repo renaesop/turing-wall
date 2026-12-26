@@ -50,7 +50,7 @@ func (e Event) Disputed() bool {
 }
 
 func (e Event) CanChallenge() bool {
-	return e.Arbitration == nil && (e.Band() == "high" || e.Band() == "very_high")
+	return !e.Group.ReviewOnly() && e.Arbitration == nil && (e.Band() == "high" || e.Band() == "very_high")
 }
 
 // Require corroboration for automatic challenges and operator blocks.
@@ -63,5 +63,5 @@ func (e Event) StrongEvidence() bool {
 			count++
 		}
 	}
-	return e.Arbitration == nil && e.Band() == "very_high" && count >= 2
+	return !e.Group.ReviewOnly() && e.Arbitration == nil && e.Band() == "very_high" && count >= 2
 }

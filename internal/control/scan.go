@@ -51,6 +51,11 @@ func (c *Control) analyze(s TrafficWindow, end int64, p logs.Profile, g logs.Gro
 		e.Reason = "Conflicting assessments. Median of threat, inverse benign and independent review. Manual inspection only."
 		return e, nil
 	}
+	if g.ReviewOnly() {
+		e.Status = "needs_review"
+		e.Reason = "Correlated or newly partitioned evidence. Manual inspection only."
+		return e, nil
+	}
 	switch e.Band() {
 	case "low", "unrated":
 		e.Reason = "Insufficient confidence"

@@ -38,9 +38,31 @@ The console uses Go templates and bundled [HTMX](../internal/control/static/htmx
 
 ### Traffic groups
 
-The default window is two minutes. The group key starts with site, JA4 and ASN. If both identifiers are missing and the site has a long tail, each method and route template reaching `MIN_REQUESTS` gets a separate group. Among the remaining pairs, those seen on at least three of the preceding seven days form an established group. The other routes stay together to reveal broad probes. If every route clears the minimum, they stay together to retain the site-wide growth check. Release suppression, evidence and current replay coverage use the resulting partition. Historical rule overlap still uses the entire site.
+The default window is two minutes. DuckDB groups requests by site, JA4 and ASN. The previous ten minutes provide context. The seven daily comparisons still use windows with the same duration as the current one. Only requests in the current window count toward an event and its replay coverage. Historical overlap still uses the entire site.
 
-Reviewers see peak requests per second, active seconds, duration, route count, dominant method, client errors and the maximum count across seven matching daily windows. A busy route also shows the last ten minutes within its seven-day count. This helps distinguish a sustained burst from recurring traffic. With no JA4 or ASN, successful traffic with a positive baseline needs a peak of at least five requests per second for path diversity alone to trigger review. Other signals still qualify independently. Short windows can miss patterns that stay below the minimum per window.
+When JA4 and ASN are unavailable, a single site can mix unrelated clients. If any method and route pair falls below `MIN_REQUESTS`, apply these rules in order.
+
+1. Group sparse pairs seen on three or more of the previous seven days as established traffic.
+2. Keep related routes together by their first path segment. Require multiple templates and mixed read/write methods or errors over the combined interval, with at least `MIN_REQUESTS` requests. A successful directory path, three or more distinct templates and an error also qualify. Exclude empty and placeholder roots. Pairs with at least ten times the minimum stay separate.
+3. Split a busy method and template into its own group. A pair with at least two new requests also qualifies if it reaches the minimum together with its recent history.
+4. Where established traffic exists, isolate successful one-off pairs absent from the seven-day history when their first segment occurs only once in the combined interval. For these groups, diversity alone requires a peak of at least five requests per second. Other sparse routes stay together.
+
+If every pair clears the minimum, keep the group intact for the site-wide growth check. Matching a path or first segment does not identify an individual client.
+
+### Cross-window review
+
+The controller links matching route templates across methods under the same site, JA4 and ASN. A route family also links siblings with that first segment. Established and isolated groups receive no linked history. Each scan rebuilds the preceding ten minutes from local logs, skipping rows marked as releases. Release suppression still applies to the current group.
+
+| Signal | Evidence required |
+| --- | --- |
+| Recurring activity | At least two current requests, at least one linked prior slot and at least `MIN_REQUESTS` combined, plus one of the patterns below |
+| Related requests | At least three current requests, plus directory activity, errors across multiple routes, or read/write activity on the same route with three current writes and a zero baseline |
+
+Recurring patterns include three combined errors, a route with reads and writes plus three combined writes, or repeated writes in both periods with a zero baseline. A burst with at least five requests, a peak of three per second and a zero baseline can qualify. Another signal requires five current requests, two previous slots, mixed responses on a route and at least three routes with client errors in the broader site and identity context. That context may include unrelated clients.
+
+For the related-request error check, require three errors and three routes in the current group, or at least five requests across three routes with two client errors and a peak of three per second. A zero baseline can reflect missing history. The console shows prior counts separately from current activity and records the reasoning behind each model score.
+
+**Review only.** Groups admitted solely through these signals, route families and isolated successes can never draft a rule, challenge or block. High confidence retains its strict threshold and the usual ranking and `TOP_N` limit apply. A small request series can still miss the shortlist. Monitor reviewer cost and latency when shortening windows.
 
 ### Confidence and review
 
@@ -133,7 +155,7 @@ Start with [.env.example](../.env.example). Leave the model URL, webhook URL and
 | `PAGERDUTY_ROUTING_KEY` | Required when `WEBHOOK_KIND=pagerduty`. Leave `WEBHOOK_URL` empty. |
 | `SHADOW_DAYS` | Defaults to 7, adjustable up to 28. Each site needs consecutive active days, sufficient elapsed time, and fresh traffic before leaving observation. |
 | `ANALYSIS_WINDOW_SECONDS` | Defaults to 120 seconds. Existing explicit values continue to apply. Choose 60, 120, 300 or 600. The same span applies to the seven daily baselines. Shorter windows can miss slow activity or increase review volume. Approval freshness remains 20 minutes. |
-| `TOP_N`, `MIN_REQUESTS`, `SCRIPT_JA4` | Review up to 5 candidates per window with at least 20 requests per cluster by default. List known script fingerprints separated by commas. |
+| `TOP_N`, `MIN_REQUESTS`, `SCRIPT_JA4` | Review up to 5 candidates per window by default. The usual group minimum is 20 requests. [Cross-window review](#cross-window-review) also admits smaller groups for inspection. List known script fingerprints separated by commas. |
 | `SAMPLING_ENABLED` | Off by default. When enabled, sample only selected site, JA4, and ASN combinations for five minutes. Inspect at most the first 2 KiB consumed by the upstream handler. Complete JSON and form bodies yield redacted key structure. Plain text and truncated bodies yield a redaction marker. Multipart, binary and encoded payloads are skipped. |
 | `LOG_DIR`, `STATE_DB`, `CADDY_ADMIN`, `CONTROL_LISTEN` | Override the log directory, SQLite file, gateway admin endpoint, and console listener for standalone operation. |
 

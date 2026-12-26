@@ -1,0 +1,93 @@
+package control
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/renaesop/turing-wall/internal/logs"
+)
+
+func TestWindowAttributionKeepsSingletonsSeparate(t *testing.T) {
+	const start = 10 * logs.Day
+	var rows []requestMeta
+	add := func(ts int, path string, status int, normal bool) {
+		rows = append(rows, requestMeta{TS: float64(ts), Host: testHost, Path: path, Method: "GET", Status: status, normal: normal})
+	}
+	for d := 4; d > 0; d-- {
+		add(start-logs.Day*d+1, "/regular", 200, true)
+	}
+	for i := 0; i < 17; i++ {
+		add(start-400+i, "/nonpublic-fixture-token/5", 404, false)
+	}
+	add(start, "/regular", 200, true)
+	for i := 0; i < 30; i++ {
+		add(start+i, fmt.Sprintf("/article%d/item", i), 200, true)
+		if i < 3 {
+			add(start+i, "/nonpublic-fixture-token/42", 200, false)
+		}
+	}
+	must(t, replayWindows(Config{Top: 5, Days: 7, Min: 20, WindowSeconds: 120}, rows, start, func(w WindowResult) error {
+		if w.Counts != (Counts{3, 31}) || len(w.Candidates) != 1 {
+			t.Fatal(w)
+		}
+		c := w.Candidates[0]
+		if c.Counts != (Counts{3, 0}) || *c.FirstTraceDelayMS-c.ReadyMS != 120000 {
+			t.Fatal(c)
+		}
+		var ev struct {
+			Recurring bool
+			Prior     struct{ Requests, Windows int }
+			N         int
+		}
+		must(t, json.Unmarshal(c.Evidence, &ev))
+		if !ev.Recurring || ev.Prior.Requests != 17 || ev.Prior.Windows != 1 || ev.N != 3 || strings.Contains(string(c.Evidence), "nonpublic-fixture-token") || strings.Contains(string(c.Evidence), c.key.Scope) && c.key.Scope != "" {
+			t.Fatal(string(c.Evidence))
+		}
+		return nil
+	}))
+}
+
+func TestCorrelationCannotAuthorizeRules(t *testing.T) {
+	for _, g := range []logs.Group{
+		{Recurring: true, Scan: true, Spread: true},
+		{Cluster: true, Scan: true, Spread: true},
+		{Key: logs.Key{Scope: logs.FamilyPrefix + "opaque"}, Standard: true, Scan: true, Spread: true},
+		{Key: logs.Key{Scope: logs.Isolated}, Standard: true, Scan: true, Spread: true},
+	} {
+		e := Event{Assessment: &Assessment{.99, .01}, Confidence: .99, Group: g}
+		if e.Band() != "very_high" || e.CanChallenge() || e.StrongEvidence() {
+			t.Fatal("advisory evidence changed enforcement authority", g)
+		}
+	}
+}
+
+func TestCorrelatedReviewInConsole(t *testing.T) {
+	f := setup(t)
+	for d := int64(1); d <= 7; d++ {
+		f.write(t, f.now-d*logs.Day-100, 200, 1, "regular")
+	}
+	f.write(t, f.now-130, 403, 17, "signal")
+	f.write(t, f.now-4, 403, 3, "signal")
+	must(t, f.Scan(f.now))
+	es, err := f.events("")
+	must(t, err)
+	if len(es) != 1 || es[0].Band() != "very_high" || es[0].Status != "needs_review" || es[0].Draft != "" || es[0].Replay != nil {
+		t.Fatalf("unexpected treatment of correlated requests: %+v", es)
+	}
+	r := httptest.NewRequest("GET", "/triage", nil)
+	r.SetBasicAuth("admin", f.cfg.Token)
+	res := httptest.NewRecorder()
+	f.Handler().ServeHTTP(res, r)
+	page := res.Body.String()
+	for _, expected := range []string{"Current window · 3 requests", "Previous ten minutes · 17 requests", "cross-window activity", "Manual inspection only"} {
+		if res.Code != 200 || !strings.Contains(page, expected) {
+			t.Fatalf("missing evidence: %s", expected)
+		}
+	}
+	if strings.Contains(page, "/actions/challenge/") || strings.Contains(page, "/actions/block/") {
+		t.Fatal("unexpected approval controls")
+	}
+}
