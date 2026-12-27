@@ -157,6 +157,25 @@ The tool creates a new private file. Give only the gateway process read access t
 
 `TW_PROFILE_MODE=precision` opts into a change in blocking behavior. A single familiar file or argument signature on a structurally ordinary request can become an alert. Ambiguous captures, unsupported input, additional scoring signals, and unfamiliar findings retain CRS enforcement. A malicious request that resembles an approved pattern could be missed. Use an isolated site, review each affected rule, and validate independently before enabling this mode. Return to `enforce` to keep structure checks while restoring standard CRS scoring.
 
+#### Shape enforcement
+
+Use `-shape-calibration` to add the [shape detector](offline-evaluation.md#calibrate-a-separate-request-anomaly-detector) to a new precision profile. Supply two disjoint sets of reviewed normal requests from the same site. Keep a third, independent set for evaluation. Each training file needs at least 1,000 rows. Use separate files even if you already have a precision profile.
+
+```sh
+CGO_ENABLED=0 go run -mod=readonly ./cmd/train-profile \
+  -input /private/normal-fit.jsonl \
+  -shape-calibration /private/normal-calibration.jsonl \
+  -out data/profiles/site-shape.profile
+```
+
+Use the normal JSONL format above. For this mode only, an optional `cookies` array can contain sanitized Cookie field values with the original character classes and separators preserved. Never record live secrets or enable raw cookie logging. Leave the array out of both streams to skip cookie inspection by the shape detector. If supplied, at least 1,000 records in each stream must have cookies. The file stores only class patterns, counts and digests. Treat it as sensitive.
+
+The existing precision model uses both approved files. Only the first file contributes to the five syntax dictionaries. The second sets a separate upper cutoff for additional blocks at rank `ceil((n+1) × 0.999)`. This tighter budget applies to the new syntax score alone. It cannot bound total gateway errors. The score never incorporates the precision model, route contract or CRS result. It must exceed both the cutoff and five unseen sequences in a single field.
+
+Start in `shadow` with the new profile. To enable the extra denials, explicitly select `TW_PROFILE_MODE=shape`. This mode inherits the existing precision policy and its risks. It refuses profiles without valid shape calibration. `precision` alone ignores the additional dictionaries. Returning to `shadow` stops all profile denials and restores standard CRS behavior. No mode changes HTTP parsing, request targets, body limits or URI error handling.
+
+The detector reads the existing Coraza buffers. It cannot combine weak evidence across fields. Logs identify the field category, unseen count and cutoff. Rule 10010 returns 403 only for an additional shape denial after CRS evaluation. Existing profile blocks retain rule 10008. Unsupported shape input cannot authorize a CRS reduction. The gateway never sends cookie values to the controller or a model for this decision. This feature applies to the standalone Caddy gateway. Redacted NGINX logs cannot reconstruct the inputs.
+
 Route checks require at least 100 samples and at most eight distinct layouts. Field checks require 100 field observations. The trainer tracks up to 4,096 method and path pairs. Sparse, variable and new routes still receive the site-wide syntax check. The profile skips inputs over 64 KiB or 256 fields and does not inspect non-form bodies. Existing CRS checks still apply. The profile contains class counts, bitsets and hashed metadata. Treat it as sensitive. Live requests never update it.
 
 These are deterministic anomaly checks. They provide no probability estimate. In enforcement mode a blocking profile match returns 403 under rule 10008, independently of the control plane's temporary rule modes, model approvals and emergency stop. The profile defaults to off. Keep it in observation until local false positives are acceptable.

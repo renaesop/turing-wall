@@ -189,20 +189,41 @@ func serialized(s string) string {
 // Always account for rejected records in the full uniform totals. Never
 // forward a recorded request or let a parsed URL change the WAF input.
 func (r record) admitted() bool {
-	if strings.ContainsAny(r.method+r.target+r.proto, "\r\n") {
+	req := r.readHTTP1(false)
+	if req == nil {
 		return false
+	}
+	req.Body.Close()
+	return true
+}
+
+func (r record) readHTTP1(cookies bool) *http.Request {
+	if strings.ContainsAny(r.method+r.target+r.proto, "\r\n") {
+		return nil
 	}
 	var raw bytes.Buffer
 	fmt.Fprintf(&raw, "%s %s %s\r\n", r.method, r.target, r.proto)
-	if err := r.uniform().Write(&raw); err != nil {
-		return false
+	h := r.uniform()
+	if cookies {
+		for _, value := range r.headers.Values("Cookie") {
+			if strings.ContainsAny(value, "\r\n") {
+				return nil
+			}
+			h.Add("Cookie", value)
+		}
+	}
+	if err := h.Write(&raw); err != nil {
+		return nil
 	}
 	raw.WriteString("\r\n")
 	raw.WriteString(r.body)
 	req, err := http.ReadRequest(bufio.NewReader(&raw))
 	if err != nil {
-		return false
+		return nil
 	}
-	defer req.Body.Close()
-	return req.RequestURI == r.target && req.Method == r.method && req.Proto == r.proto
+	if req.RequestURI != r.target || req.Method != r.method || req.Proto != r.proto {
+		req.Body.Close()
+		return nil
+	}
+	return req
 }

@@ -52,6 +52,7 @@ type route struct {
 // three. Values, personal identifiers and raw parameter names are not saved.
 type grams map[uint32]uint8
 type Profile struct {
+	Shape       *ShapePolicy      `json:"shape,omitempty"`
 	Calibration *Calibration      `json:"calibration,omitempty"`
 	Version     int               `json:"version"`
 	Samples     int               `json:"samples"`
@@ -316,7 +317,7 @@ func Read(r io.Reader) (*Profile, error) {
 	limited := &io.LimitedReader{R: r, N: maxFile + 1}
 	dec := json.NewDecoder(limited)
 	dec.DisallowUnknownFields()
-	if dec.Decode(&p) != nil || dec.Decode(new(any)) != io.EOF || limited.N == 0 || !p.validCalibration() ||
+	if dec.Decode(&p) != nil || dec.Decode(new(any)) != io.EOF || limited.N == 0 || !p.validCalibration() || !p.validShape() ||
 		p.Samples < minSamples || len(p.Paths) == 0 || p.Keys == nil || p.Values == nil || p.Routes == nil ||
 		len(p.Routes) > maxRoutes || len(p.Paths)+len(p.Keys)+len(p.Values) > maxFeatures {
 		return nil, errors.New("invalid request profile")

@@ -41,6 +41,7 @@
                 Include @owasp_crs/REQUEST-949*.conf
                 Include @owasp_crs/REQUEST-9[5-9]*.conf
                 Include @owasp_crs/RESPONSE-*.conf
+                SecRule TX:TW_SHAPE_BLOCK "@eq 1" "id:10010,phase:2,t:none,deny,status:403,nolog,msg:'Request shape %{tx.tw_profile_reason}'"
                 SecRule TX:TW_PROFILE_BLOCK "@eq 1" "id:10008,phase:2,t:none,deny,status:403,nolog,msg:'Request profile %{tx.tw_profile_reason}'"
                 SecRuleEngine On
                 SecAuditEngine Off

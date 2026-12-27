@@ -67,7 +67,7 @@ func (r report) add(track, label string, id int) {
 			c.Rules = map[int]int{}
 		}
 		c.Rules[id]++
-		if id == 10008 {
+		if id == 10008 || id == 10010 {
 			c.Added++
 		} else {
 			c.Base++
@@ -98,6 +98,18 @@ func (r report) record(label string, source, uniform, encoded int, accepted bool
 }
 
 func build(rows []record, charset, put string, precision bool) (coraza.WAF, error) {
+	p, err := baseProfile(rows, precision)
+	if err != nil {
+		return nil, err
+	}
+	mode := "enforce"
+	if precision {
+		mode = "precision"
+	}
+	return buildConfigured(p, charset, put, mode, nil)
+}
+
+func baseProfile(rows []record, precision bool) (*requestprofile.Profile, error) {
 	trainer, err := requestprofile.NewTrainer(precision)
 	if err != nil {
 		return nil, err
@@ -110,10 +122,10 @@ func build(rows []record, charset, put string, precision bool) (coraza.WAF, erro
 			return nil, err
 		}
 	}
-	p, err := trainer.Finish()
-	if err != nil {
-		return nil, err
-	}
+	return trainer.Finish()
+}
+
+func buildConfigured(p *requestprofile.Profile, charset, put, mode string, setup func(string) error) (coraza.WAF, error) {
 	temp, err := os.MkdirTemp("", "tw-profile-*")
 	if err != nil {
 		return nil, err
@@ -135,11 +147,12 @@ func build(rows []record, charset, put string, precision bool) (coraza.WAF, erro
 	if len(pieces) != 3 || !strings.Contains(pieces[1], "@twProfile") {
 		return nil, errors.New("expected gateway CRS directives")
 	}
-	mode := "enforce"
-	if precision {
-		mode = "precision"
-	}
 	conf := strings.NewReplacer("{$TW_ALLOW_PUT:0}", put, "{$TW_FORM_CHARSET:utf-8}", charset, "{$TW_PROFILE_MODE:shadow}", mode, "{$TW_PROFILE_FILE:off}", path).Replace(pieces[1])
+	if setup != nil {
+		if err = setup(conf); err != nil {
+			return nil, err
+		}
+	}
 	return coraza.NewWAF(coraza.NewWAFConfig().WithRootFS(mergefs.Merge(crs.FS, defaults.FS)).WithDirectives(conf))
 }
 
@@ -265,6 +278,7 @@ func main() {
 	dir := flag.String("waf-dir", "", "local pinned WAF splits")
 	which := flag.String("dataset", "all", "csic, ecml or all")
 	charset := flag.String("form-charset", "utf-8", "utf-8 or iso-8859-1")
+	gateway := flag.String("gateway", "", "test the Caddy WAF handler with shape or precision mode")
 	shape := flag.Bool("shape", false, "measure offline shape alerts and calibration sensitivity without gateway enforcement")
 	precision := flag.Bool("precision", false, "calibrate recurring CRS signals on the trusted normal split")
 	allow := flag.Bool("allow-put", false, "evaluate the site with PUT enabled")
@@ -279,7 +293,13 @@ func main() {
 	}
 	slog.SetDefault(slog.New(slog.DiscardHandler))
 	var err error
-	if *shape {
+	if *gateway != "" {
+		if *precision || *shape {
+			err = errors.New("select only one benchmark mode")
+		} else {
+			err = runGateway(*dir, *which, *charset, put, *gateway, os.Stdout)
+		}
+	} else if *shape {
 		if *precision || *allow || *charset != "utf-8" {
 			err = errors.New("-shape cannot be combined with gateway policy options")
 		} else {

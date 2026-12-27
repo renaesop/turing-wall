@@ -17,13 +17,14 @@ func init() { plugins.RegisterOperator("twProfile", newProfileRule) }
 
 type profileRule struct {
 	model *requestprofile.Profile
+	shape *requestprofile.ShapeDetector
 	mode  string
 }
 
 func newProfileRule(options plugintypes.OperatorOptions) (plugintypes.Operator, error) {
 	mode, path, ok := strings.Cut(options.Arguments, " ")
-	if !ok || path == "" || (mode != "shadow" && mode != "enforce" && mode != "precision") {
-		return nil, errors.New("expected shadow, enforce or precision and a profile path")
+	if !ok || path == "" || (mode != "shadow" && mode != "enforce" && mode != "precision" && mode != "shape") {
+		return nil, errors.New("expected shadow, enforce, precision or shape and a profile path")
 	}
 	rule := &profileRule{mode: mode}
 	if path == "off" {
@@ -40,6 +41,12 @@ func newProfileRule(options plugintypes.OperatorOptions) (plugintypes.Operator, 
 	rule.model, err = requestprofile.Read(f)
 	if err != nil {
 		return nil, err
+	}
+	if mode == "shape" || mode == "shadow" {
+		rule.shape = rule.model.GatewayDetector()
+	}
+	if mode == "shape" && rule.shape == nil {
+		return nil, errors.New("shape mode requires a separately calibrated shape profile")
 	}
 	if mode == "precision" && (rule.model.Calibration == nil || rule.model.Version != requestprofile.CalibrationVersion) {
 		return nil, errors.New("precision requires a newly trained v3 calibration")
@@ -62,8 +69,29 @@ func (r *profileRule) Evaluate(tx plugintypes.TransactionState, method string) b
 	if !ok {
 		return false
 	}
+	// A shape violation can add a denial. An unsupported shape input
+	// cannot authorize a reduction of the existing CRS score.
+	complete := true
+	if r.shape != nil {
+		var cookies []string
+		if r.model.Shape.CookieFit > 0 {
+			cookies = v.RequestHeaders().Get("Cookie")
+		}
+		f, err := r.shape.Inspect(x, cookies)
+		complete = err == nil
+		// Attribute only incremental profile blocks to the shape rule.
+		// Legacy denials keep their original reason and CRS runs first.
+		if f.Alert && (reason == "" || reason == requestprofile.AddedParameter) {
+			if r.mode == "shape" {
+				v.TX().Set("tw_shape_block", []string{"1"})
+			}
+			v.TX().Set("tw_profile_reason", []string{"shape_" + f.Reason})
+			slog.Info("turing_wall shape match", "mode", r.mode, "field", f.Reason, "unseen", f.Score.Unseen, "cutoff", r.shape.Cutoff().Unseen, "contract", f.Score.Contract)
+			return r.mode == "shape"
+		}
+	}
 	if reason == "" {
-		if r.model.Version == requestprofile.CalibrationVersion && r.mode != "enforce" {
+		if complete && r.model.Version == requestprofile.CalibrationVersion && r.mode != "enforce" {
 			r.reviewCapture(tx, x)
 		}
 		return false
@@ -73,7 +101,7 @@ func (r *profileRule) Evaluate(tx plugintypes.TransactionState, method string) b
 	return r.mode != "shadow" && reason != requestprofile.AddedParameter
 }
 
-// Keep the original score and evidence. In precision mode a single
+// Keep the original score and evidence. In precision and shape modes a single
 // recognized signal can be one point below the interruption threshold for
 // this transaction. Shadow mode only records the counterfactual decision.
 func (r *profileRule) reviewCapture(tx plugintypes.TransactionState, x requestprofile.Input) {
@@ -98,7 +126,7 @@ func (r *profileRule) reviewCapture(tx plugintypes.TransactionState, x requestpr
 	if id == 0 {
 		return
 	}
-	if r.mode == "precision" {
+	if r.mode == "precision" || r.mode == "shape" {
 		v.TX().Set("inbound_anomaly_score_threshold", []string{"6"})
 	}
 	slog.Info("turing_wall request profile alert", "mode", r.mode, "reason", "recurring_capture", "rule", id)
