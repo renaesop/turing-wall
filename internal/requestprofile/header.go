@@ -15,8 +15,10 @@ import (
 // HeaderValues exists only while processing an approved sample. It is not a
 // feature of Input, which is also used for overlap checks and logging.
 type HeaderValues struct {
-	Cookies   []string `json:"cookies,omitempty"`
-	UserAgent string   `json:"user_agent,omitempty"`
+	AcceptEncoding []string `json:"accept_encoding,omitempty"`
+	AcceptLanguage []string `json:"accept_language,omitempty"`
+	Cookies        []string `json:"cookies,omitempty"`
+	UserAgent      string   `json:"user_agent,omitempty"`
 }
 
 func cookieStream(src iter.Seq2[Input, []string]) iter.Seq2[Input, HeaderValues] {
@@ -50,6 +52,8 @@ func FitGatewayProfile(fit, calibration iter.Seq2[Input, HeaderValues], headers 
 		}
 	}
 	t.model.Shape.HeaderSignals = signals
+	t.model.Shape.Encoding = t.encoding.confirmed()
+	t.model.Shape.Language = t.language.confirmed()
 	return t.Finish()
 }
 

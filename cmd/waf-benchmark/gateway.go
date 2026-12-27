@@ -118,17 +118,19 @@ func (tr gatewayTrack) add(label string, d decision) {
 }
 
 type gatewayResult struct {
-	Restored       gatewayTrack               `json:"caddy_http1_restored_headers"`
-	RestoredUnique gatewayTrack               `json:"caddy_http1_restored_unique"`
-	HeaderSignals  int                        `json:"header_signals,omitempty"`
-	PrecisionFit   int                        `json:"precision_fit"`
-	Unique         gatewayTrack               `json:"caddy_http1_unique_new_inputs"`
-	Fit            int                        `json:"shape_fit,omitempty"`
-	Calibration    int                        `json:"shape_calibration,omitempty"`
-	Cutoff         *requestprofile.ShapeScore `json:"cutoff,omitempty"`
-	Raw            gatewayTrack               `json:"uniform_raw_target"`
-	Caddy          gatewayTrack               `json:"caddy_http1"`
-	Cookies        gatewayTrack               `json:"caddy_http1_with_cookies"`
+	Encoding       requestprofile.GrammarSupport `json:"accept_encoding,omitzero"`
+	Language       requestprofile.GrammarSupport `json:"accept_language,omitzero"`
+	Restored       gatewayTrack                  `json:"caddy_http1_restored_headers"`
+	RestoredUnique gatewayTrack                  `json:"caddy_http1_restored_unique"`
+	HeaderSignals  int                           `json:"header_signals,omitempty"`
+	PrecisionFit   int                           `json:"precision_fit"`
+	Unique         gatewayTrack                  `json:"caddy_http1_unique_new_inputs"`
+	Fit            int                           `json:"shape_fit,omitempty"`
+	Calibration    int                           `json:"shape_calibration,omitempty"`
+	Cutoff         *requestprofile.ShapeScore    `json:"cutoff,omitempty"`
+	Raw            gatewayTrack                  `json:"uniform_raw_target"`
+	Caddy          gatewayTrack                  `json:"caddy_http1"`
+	Cookies        gatewayTrack                  `json:"caddy_http1_with_cookies"`
 }
 
 func (g *gatewayResult) scoreGateway(rows []record, waf coraza.WAF, handler caddyhttp.MiddlewareHandler, seen map[requestprofile.Input]bool) error {
@@ -188,7 +190,12 @@ func (g *gatewayResult) scoreGateway(rows []record, waf coraza.WAF, handler cadd
 func headerInputs(rows []record) iter.Seq2[requestprofile.Input, requestprofile.HeaderValues] {
 	return func(yield func(requestprofile.Input, requestprofile.HeaderValues) bool) {
 		for _, r := range rows {
-			if !yield(r.input(), requestprofile.HeaderValues{UserAgent: r.headers.Get("User-Agent"), Cookies: r.headers.Values("Cookie")}) {
+			if !yield(r.input(), requestprofile.HeaderValues{
+				UserAgent:      r.headers.Get("User-Agent"),
+				Cookies:        r.headers.Values("Cookie"),
+				AcceptEncoding: r.headers.Values("Accept-Encoding"),
+				AcceptLanguage: r.headers.Values("Accept-Language"),
+			}) {
 				return
 			}
 		}
@@ -223,6 +230,7 @@ func evaluateGateway(root string, ds dataset, charset, put, mode string) (*gatew
 		if err == nil {
 			g.Cutoff = &p.Shape.Cutoff
 			g.HeaderSignals = len(p.Shape.HeaderSignals)
+			g.Encoding, g.Language = p.Shape.Encoding, p.Shape.Language
 		}
 	} else {
 		p, err = baseProfile(train, true)

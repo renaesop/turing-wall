@@ -5,6 +5,8 @@ import "iter"
 // ShapePolicy stores only class sequences and aggregate calibration evidence.
 // The slice length is checked on load so truncated dictionaries fail closed.
 type ShapePolicy struct {
+	Encoding           GrammarSupport    `json:"accept_encoding,omitzero"`
+	Language           GrammarSupport    `json:"accept_language,omitzero"`
 	HeaderSignals      map[string]uint8  `json:"header_signals,omitempty"`
 	Version            int               `json:"version"`
 	CalibrationSamples int               `json:"calibration_samples"`
@@ -32,6 +34,10 @@ func (p *Profile) validShape() bool {
 		if min(s.CookieFit, s.CookieCalibration) < minSamples || s.CookieFit > p.Samples-s.CalibrationSamples || s.CookieCalibration > s.CalibrationSamples {
 			return false
 		}
+	}
+	fit := p.Samples - s.CalibrationSamples
+	if !s.Encoding.valid(fit, s.CalibrationSamples) || !s.Language.valid(fit, s.CalibrationSamples) {
+		return false
 	}
 	if !validHeaderSignals(s.HeaderSignals) {
 		return false

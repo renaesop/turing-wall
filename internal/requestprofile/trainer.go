@@ -16,11 +16,12 @@ import (
 // Trainer runs a local copy of the pinned CRS. Only operator-approved
 // normal inputs belong here. There is no online feedback from the gateway.
 type Trainer struct {
-	model          *Profile
-	waf            coraza.WAF
-	votes          map[string]*contexts
-	headerVotes    map[string]uint8
-	headerContexts map[string]bool
+	encoding, language grammarFit
+	model              *Profile
+	waf                coraza.WAF
+	votes              map[string]*contexts
+	headerVotes        map[string]uint8
+	headerContexts     map[string]bool
 }
 
 // Count independent paths and, for argument captures, independent names.
@@ -83,6 +84,15 @@ func (t *Trainer) observe(x Input, h HeaderValues, calibration bool) error {
 	tx.AddRequestHeader("Host", "training.invalid")
 	tx.SetServerName("training.invalid")
 	if t.headerVotes != nil {
+		if len(h.AcceptEncoding)+len(h.AcceptLanguage) > 0 {
+			key := digest(digest(x.Method) + digest(x.Target) + digest(x.Form))
+			if err := t.encoding.observe(key, h.AcceptEncoding, codingToken, calibration); err != nil {
+				return err
+			}
+			if err := t.language.observe(key, h.AcceptLanguage, languageRange, calibration); err != nil {
+				return err
+			}
+		}
 		if len(h.UserAgent) > maxBytes || strings.ContainsAny(h.UserAgent, "\r\n\x00") {
 			return ErrShapeInput
 		}

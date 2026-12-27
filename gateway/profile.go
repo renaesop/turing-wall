@@ -81,6 +81,22 @@ func (r *profileRule) Evaluate(tx plugintypes.TransactionState, method string) b
 		f, err := r.shape.Inspect(x, cookies)
 		complete = err == nil
 		familiarShape = complete && f.Score.Unseen == 0 && !f.Alert
+		// A confirmed field violation vetoes a credit from any other field.
+		// Existing shape and site denials retain their reason codes.
+		if complete && !f.Alert && (reason == "" || reason == requestprofile.AddedParameter) {
+			field, support, err := r.model.Shape.Negotiation(v.RequestHeaders().Get("Accept-Encoding"), v.RequestHeaders().Get("Accept-Language"))
+			if err != nil {
+				return false
+			}
+			if field != "" {
+				if r.mode == "shape" {
+					v.TX().Set("tw_shape_block", []string{"1"})
+				}
+				v.TX().Set("tw_profile_reason", []string{"grammar_" + field})
+				slog.Info("turing_wall header grammar", "mode", r.mode, "field", field, "fit", support.Fit, "calibration", support.Calibration)
+				return r.mode == "shape"
+			}
+		}
 		// Attribute only incremental profile blocks to the shape rule.
 		// Legacy denials keep their original reason and CRS runs first.
 		if f.Alert && (reason == "" || reason == requestprofile.AddedParameter) {

@@ -61,8 +61,8 @@ func trainShapes(fit, calibration io.Reader, output io.Writer, headers bool) err
 					scanErr = fmt.Errorf("invalid %s request at line %d", name, line)
 					return
 				}
-				if !headers && row.UserAgent != "" {
-					scanErr = fmt.Errorf("user_agent requires -header-evidence at %s line %d", name, line)
+				if !headers && (row.UserAgent != "" || len(row.AcceptEncoding)+len(row.AcceptLanguage) > 0) {
+					scanErr = fmt.Errorf("additional header fields require -header-evidence at %s line %d", name, line)
 					return
 				}
 				if !yield(row.Input, row.HeaderValues) {
@@ -133,7 +133,7 @@ func main() {
 	input := flag.String("input", "", "trusted normal requests from one site (JSONL)")
 	output := flag.String("out", "", "new private output file")
 	calibration := flag.String("shape-calibration", "", "separate normal JSONL for a gateway shape profile")
-	headers := flag.Bool("header-evidence", false, "confirm recurring header captures on separate trusted shape streams")
+	headers := flag.Bool("header-evidence", false, "calibrate recurring header captures and optional negotiation syntax on separate trusted shape streams")
 	precision := flag.Bool("precision", false, "calibrate recurring CRS captures using the pinned ruleset")
 	flag.Parse()
 	if flag.NArg() != 0 {

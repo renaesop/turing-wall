@@ -25,10 +25,18 @@ func TestHeaderReview(t *testing.T) {
 	rows := make([]record, 2000)
 	for i := range rows {
 		rows[i] = normal(i)
+		rows[i].headers.Set("Accept-Encoding", "br, zstd;q=0.9")
+		rows[i].headers.Set("Accept-Language", "en-GB")
+		if i == len(rows)-1 {
+			rows[i].headers.Set("Accept-Language", "en_US")
+		}
 	}
 	p, err := requestprofile.FitGatewayProfile(headerInputs(rows[:1000]), headerInputs(rows[1000:]), true)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if p.Shape.Encoding.Fit != 1000 || p.Shape.Encoding.Calibration != 1000 || p.Shape.Language.Fit != 0 {
+		t.Fatalf("wrong confirmed grammars: %+v %+v", p.Shape.Encoding, p.Shape.Language)
 	}
 	if len(p.Shape.HeaderSignals) != 2 {
 		t.Fatalf("learned %d header signals", len(p.Shape.HeaderSignals))
@@ -45,6 +53,30 @@ func TestHeaderReview(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer stop()
+		// An independent exception in the language field leaves its syntax
+		// unconstrained. A coding violation vetoes even a known UA credit.
+		for _, tc := range []struct {
+			agent, encoding string
+			expected        int
+		}{
+			{"Client/1.0", "x-future;q=0.125", 0},
+			{"Client/1.0", "gzip;q=1.01", 10010},
+			{ua, "gzip;q=1.01", 949110},
+		} {
+			r := normal(301)
+			r.headers.Set("Cookie", "tag=simple")
+			r.headers.Set("User-Agent", tc.agent)
+			r.headers.Set("Accept-Language", "en_US")
+			r.headers.Set("Accept-Encoding", tc.encoding)
+			d, e := throughRequest(h, r.readWithHeaders(true, true))
+			want := tc.expected
+			if want == 10010 && mode != "shape" {
+				want = 0
+			}
+			if e != nil || d.rejected || d.rule != want {
+				t.Errorf("mode=%s grammar: got %+v want %d err=%v", mode, d, want, e)
+			}
+		}
 		// A header must not erase unfamiliar path evidence or an ambiguous
 		// duplicate field, even if its capture would qualify in isolation.
 		for i := range 3 {
