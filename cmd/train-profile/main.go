@@ -44,16 +44,16 @@ func train(input io.Reader, output io.Writer, precision bool) error {
 
 // A second file keeps the calibration population separate from fitting.
 // Read one line at a time and never include its contents in error messages.
-func trainShapes(fit, calibration io.Reader, output io.Writer) error {
+func trainShapes(fit, calibration io.Reader, output io.Writer, headers bool) error {
 	var scanErr error
-	stream := func(src io.Reader, name string) iter.Seq2[requestprofile.Input, []string] {
-		return func(yield func(requestprofile.Input, []string) bool) {
+	stream := func(src io.Reader, name string) iter.Seq2[requestprofile.Input, requestprofile.HeaderValues] {
+		return func(yield func(requestprofile.Input, requestprofile.HeaderValues) bool) {
 			sc := bufio.NewScanner(src)
 			sc.Buffer(nil, 512<<10)
 			for line := 1; scanErr == nil && sc.Scan(); line++ {
 				var row struct {
 					requestprofile.Input
-					Cookies []string `json:"cookies,omitempty"`
+					requestprofile.HeaderValues
 				}
 				dec := json.NewDecoder(bytes.NewReader(sc.Bytes()))
 				dec.DisallowUnknownFields()
@@ -61,7 +61,11 @@ func trainShapes(fit, calibration io.Reader, output io.Writer) error {
 					scanErr = fmt.Errorf("invalid %s request at line %d", name, line)
 					return
 				}
-				if !yield(row.Input, row.Cookies) {
+				if !headers && row.UserAgent != "" {
+					scanErr = fmt.Errorf("user_agent requires -header-evidence at %s line %d", name, line)
+					return
+				}
+				if !yield(row.Input, row.HeaderValues) {
 					return
 				}
 			}
@@ -70,7 +74,7 @@ func trainShapes(fit, calibration io.Reader, output io.Writer) error {
 			}
 		}
 	}
-	p, err := requestprofile.FitGatewayShapes(stream(fit, "training"), stream(calibration, "calibration"))
+	p, err := requestprofile.FitGatewayProfile(stream(fit, "training"), stream(calibration, "calibration"), headers)
 	if scanErr != nil {
 		return scanErr
 	}
@@ -81,10 +85,13 @@ func trainShapes(fit, calibration io.Reader, output io.Writer) error {
 }
 
 func run(input, output string, precision bool) error {
-	return runTraining(input, output, precision, "")
+	return runTraining(input, output, precision, "", false)
 }
 
-func runTraining(input, output string, precision bool, calibration string) error {
+func runTraining(input, output string, precision bool, calibration string, headers bool) error {
+	if headers && calibration == "" {
+		return errors.New("-header-evidence requires -shape-calibration")
+	}
 	if input == "" || output == "" {
 		return errors.New("use -input trusted.jsonl -out site.profile")
 	}
@@ -108,7 +115,7 @@ func runTraining(input, output string, precision bool, calibration string) error
 		if e != nil || f != nil || os.SameFile(a, b) {
 			return errors.New("use separate normal training and calibration files")
 		}
-		if err = trainShapes(src, cal, &buf); err != nil {
+		if err = trainShapes(src, cal, &buf, headers); err != nil {
 			return err
 		}
 	} else if err := train(src, &buf, precision); err != nil {
@@ -126,13 +133,14 @@ func main() {
 	input := flag.String("input", "", "trusted normal requests from one site (JSONL)")
 	output := flag.String("out", "", "new private output file")
 	calibration := flag.String("shape-calibration", "", "separate normal JSONL for a gateway shape profile")
+	headers := flag.Bool("header-evidence", false, "confirm recurring header captures on separate trusted shape streams")
 	precision := flag.Bool("precision", false, "calibrate recurring CRS captures using the pinned ruleset")
 	flag.Parse()
 	if flag.NArg() != 0 {
 		flag.Usage()
 		os.Exit(2)
 	}
-	if err := runTraining(*input, *output, *precision, *calibration); err != nil {
+	if err := runTraining(*input, *output, *precision, *calibration, *headers); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

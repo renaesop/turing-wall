@@ -16,9 +16,11 @@ import (
 // Trainer runs a local copy of the pinned CRS. Only operator-approved
 // normal inputs belong here. There is no online feedback from the gateway.
 type Trainer struct {
-	model *Profile
-	waf   coraza.WAF
-	votes map[string]*contexts
+	model          *Profile
+	waf            coraza.WAF
+	votes          map[string]*contexts
+	headerVotes    map[string]uint8
+	headerContexts map[string]bool
 }
 
 // Count independent paths and, for argument captures, independent names.
@@ -68,6 +70,9 @@ func NewTrainer(precision bool) (*Trainer, error) {
 }
 
 func (t *Trainer) Observe(x Input) error {
+	return t.observe(x, HeaderValues{}, false)
+}
+func (t *Trainer) observe(x Input, h HeaderValues, calibration bool) error {
 	if err := t.model.Observe(x); err != nil || t.waf == nil {
 		return err
 	}
@@ -77,7 +82,24 @@ func (t *Trainer) Observe(x Input) error {
 	tx.ProcessURI(x.Target, x.Method, "HTTP/1.1")
 	tx.AddRequestHeader("Host", "training.invalid")
 	tx.SetServerName("training.invalid")
-	tx.AddRequestHeader("User-Agent", "ProfileTrainer/1.0")
+	if t.headerVotes != nil {
+		if len(h.UserAgent) > maxBytes || strings.ContainsAny(h.UserAgent, "\r\n\x00") {
+			return ErrShapeInput
+		}
+		if h.UserAgent != "" {
+			tx.AddRequestHeader("User-Agent", h.UserAgent)
+		}
+		remaining := maxBytes
+		for _, c := range h.Cookies {
+			remaining -= len(c) + 1
+			if remaining < 0 || strings.ContainsAny(c, "\r\n\x00") {
+				return ErrShapeInput
+			}
+			tx.AddRequestHeader("Cookie", c)
+		}
+	} else {
+		tx.AddRequestHeader("User-Agent", "ProfileTrainer/1.0")
+	}
 	tx.AddRequestHeader("Accept", "*/*")
 	if x.Form != "" {
 		tx.AddRequestHeader("Content-Type", "application/x-www-form-urlencoded")
@@ -94,6 +116,11 @@ func (t *Trainer) Observe(x Input) error {
 	}
 	if _, err := tx.ProcessRequestBody(); err != nil {
 		return errors.New("cannot inspect training request")
+	}
+	if t.headerVotes != nil {
+		if err := t.observeHeader(tx.MatchedRules(), x, calibration); err != nil {
+			return err
+		}
 	}
 	// File signals need independent paths. Replaying one file, even with
 	// varying arguments, must never lower its CRS threshold.

@@ -72,6 +72,7 @@ func (r *profileRule) Evaluate(tx plugintypes.TransactionState, method string) b
 	// A shape violation can add a denial. An unsupported shape input
 	// cannot authorize a reduction of the existing CRS score.
 	complete := true
+	familiarShape := false
 	if r.shape != nil {
 		var cookies []string
 		if r.model.Shape.CookieFit > 0 {
@@ -79,6 +80,7 @@ func (r *profileRule) Evaluate(tx plugintypes.TransactionState, method string) b
 		}
 		f, err := r.shape.Inspect(x, cookies)
 		complete = err == nil
+		familiarShape = complete && f.Score.Unseen == 0 && !f.Alert
 		// Attribute only incremental profile blocks to the shape rule.
 		// Legacy denials keep their original reason and CRS runs first.
 		if f.Alert && (reason == "" || reason == requestprofile.AddedParameter) {
@@ -92,7 +94,7 @@ func (r *profileRule) Evaluate(tx plugintypes.TransactionState, method string) b
 	}
 	if reason == "" {
 		if complete && r.model.Version == requestprofile.CalibrationVersion && r.mode != "enforce" {
-			r.reviewCapture(tx, x)
+			r.reviewCapture(tx, x, familiarShape)
 		}
 		return false
 	}
@@ -104,7 +106,7 @@ func (r *profileRule) Evaluate(tx plugintypes.TransactionState, method string) b
 // Keep the original score and evidence. In precision and shape modes a single
 // recognized signal can be one point below the interruption threshold for
 // this transaction. Shadow mode only records the counterfactual decision.
-func (r *profileRule) reviewCapture(tx plugintypes.TransactionState, x requestprofile.Input) {
+func (r *profileRule) reviewCapture(tx plugintypes.TransactionState, x requestprofile.Input, familiarShape bool) {
 	v := tx.Variables()
 	if v.RequestBodyLength().Get() != strconv.Itoa(len(x.Form)) {
 		return
@@ -123,6 +125,17 @@ func (r *profileRule) reviewCapture(tx plugintypes.TransactionState, x requestpr
 		return
 	}
 	id := r.model.Calibration.Familiar(history.MatchedRules(), x)
+	if id == 0 && familiarShape {
+		headerID, field := r.model.Shape.HeaderEvidence(history.MatchedRules(), x.Method)
+		if headerID == 0 || len(v.RequestHeaders().Get("User-Agent")) > 1 || len(v.RequestHeaders().Get("Cookie")) > 1 {
+			return
+		}
+		if r.mode == "shape" {
+			v.TX().Set("inbound_anomaly_score_threshold", []string{"6"})
+		}
+		slog.Info("turing_wall header review", "mode", r.mode, "reason", "recurring_header_capture", "rule", headerID, "field", field, "risk", 5, "credit", 1, "unseen", 0)
+		return
+	}
 	if id == 0 {
 		return
 	}

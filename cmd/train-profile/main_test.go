@@ -50,7 +50,7 @@ func TestShapeTrainingInputs(t *testing.T) {
 	fit := strings.Repeat(row, 1000)
 	calibration := strings.Repeat(strings.Replace(row, "count=1", "count=2", 1), 1000)
 	var out bytes.Buffer
-	if err := trainShapes(strings.NewReader(fit), strings.NewReader(calibration), &out); err != nil {
+	if err := trainShapes(strings.NewReader(fit), strings.NewReader(calibration), &out, false); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(out.String(), "locale") || strings.Contains(out.String(), "en-US") {
@@ -60,7 +60,7 @@ func TestShapeTrainingInputs(t *testing.T) {
 	if err != nil || p.Samples != 2000 || p.Shape == nil || p.Shape.CalibrationSamples != 1000 || p.Shape.CookieFit != 1000 {
 		t.Fatal("unexpected samples", err)
 	}
-	if err := trainShapes(strings.NewReader(fit), strings.NewReader(calibration+`{"sensitive":true}`), &out); err == nil || strings.Contains(err.Error(), "sensitive") {
+	if err := trainShapes(strings.NewReader(fit), strings.NewReader(calibration+`{"sensitive":true}`), &out, false); err == nil || strings.Contains(err.Error(), "sensitive") {
 		t.Fatal("invalid trailing data accepted or echoed")
 	}
 	dir := t.TempDir()
@@ -68,7 +68,25 @@ func TestShapeTrainingInputs(t *testing.T) {
 	if err := os.WriteFile(name, []byte(fit), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := runTraining(name, filepath.Join(dir, "out"), false, name); err == nil {
+	if err := runTraining(name, filepath.Join(dir, "out"), false, name, false); err == nil {
 		t.Fatal("same input accepted as calibration")
+	}
+}
+
+func TestHeaderTrainingOptIn(t *testing.T) {
+	row := "{\"method\":\"GET\",\"target\":\"/web\",\"user_agent\":\"PrivateProduct/1.0 (Desktop)\",\"cookies\":[\"tag=private\"]}\n"
+	input := strings.Repeat(row, 1000)
+	var out bytes.Buffer
+	if err := trainShapes(strings.NewReader(input), strings.NewReader(input), &out, false); err == nil || strings.Contains(err.Error(), "PrivateProduct") {
+		t.Fatal("accepted or echoed header without opt-in")
+	}
+	if err := trainShapes(strings.NewReader(input), strings.NewReader(input), &out, true); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), "PrivateProduct") || strings.Contains(out.String(), "private") {
+		t.Fatal("saved raw headers")
+	}
+	if err := runTraining("unused", "unused", false, "", true); err == nil {
+		t.Fatal("accepted header evidence with no calibration")
 	}
 }

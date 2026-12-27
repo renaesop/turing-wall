@@ -65,10 +65,10 @@ func (d *ShapeDetector) Cutoff() ShapeScore { return d.cutoff }
 // FitShapes takes two disjoint, approved normal streams for one site.
 // The calibration stream sets the cutoff but never adds a pattern.
 func FitShapes(fit, calibration iter.Seq2[Input, []string]) (*ShapeDetector, error) {
-	return fitShapes(fit, calibration, nil)
+	return fitShapes(cookieStream(fit), cookieStream(calibration), nil)
 }
 
-func fitShapes(fit, calibration iter.Seq2[Input, []string], gateway *Trainer) (*ShapeDetector, error) {
+func fitShapes(fit, calibration iter.Seq2[Input, HeaderValues], gateway *Trainer) (*ShapeDetector, error) {
 	d := &ShapeDetector{}
 	t := gateway
 	if t == nil {
@@ -79,11 +79,12 @@ func fitShapes(fit, calibration iter.Seq2[Input, []string], gateway *Trainer) (*
 	for i := range d.patterns {
 		d.patterns[i] = make(map[uint64]bool)
 	}
-	for x, cookies := range fit {
+	for x, h := range fit {
+		cookies := h.Cookies
 		if len(cookies) > 0 {
 			cookieFit++
 		}
-		if err := t.Observe(x); err != nil {
+		if err := t.observe(x, h, false); err != nil {
 			return nil, err
 		}
 		if _, err := d.measure(x, cookies, true); err != nil {
@@ -99,7 +100,8 @@ func fitShapes(fit, calibration iter.Seq2[Input, []string], gateway *Trainer) (*
 		}
 	}
 	var scores []ShapeScore
-	for x, cookies := range calibration {
+	for x, h := range calibration {
+		cookies := h.Cookies
 		if len(cookies) > 0 {
 			cookieCal++
 		}
@@ -112,7 +114,7 @@ func fitShapes(fit, calibration iter.Seq2[Input, []string], gateway *Trainer) (*
 		// In this mode d.site is nil. Neither route contracts nor the
 		// precision trainer can affect the independent syntax scores.
 		if gateway != nil {
-			if err := gateway.Observe(x); err != nil {
+			if err := gateway.observe(x, h, true); err != nil {
 				return nil, err
 			}
 		}

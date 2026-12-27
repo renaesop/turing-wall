@@ -198,18 +198,31 @@ func (r record) admitted() bool {
 }
 
 func (r record) readHTTP1(cookies bool) *http.Request {
+	return r.readWithHeaders(cookies, false)
+}
+func (r record) readWithHeaders(cookies, restore bool) *http.Request {
 	if strings.ContainsAny(r.method+r.target+r.proto, "\r\n") {
 		return nil
 	}
 	var raw bytes.Buffer
 	fmt.Fprintf(&raw, "%s %s %s\r\n", r.method, r.target, r.proto)
 	h := r.uniform()
-	if cookies {
-		for _, value := range r.headers.Values("Cookie") {
+	var keys []string
+	if restore {
+		keys = []string{"Cookie", "User-Agent", "Accept-Encoding", "Accept-Language"}
+	} else if cookies {
+		keys = []string{"Cookie"}
+	}
+	for _, key := range keys {
+		values := r.headers.Values(key)
+		if len(values) > 0 {
+			h.Del(key)
+		}
+		for _, value := range values {
 			if strings.ContainsAny(value, "\r\n") {
 				return nil
 			}
-			h.Add("Cookie", value)
+			h.Add(key, value)
 		}
 	}
 	if err := h.Write(&raw); err != nil {

@@ -70,7 +70,7 @@ These public corpora are development benchmarks. Their scores do not estimate pr
 
 ### Exercise the gateway handler
 
-Run `-gateway shape` for the opt-in gateway policy or `-gateway precision` for its baseline. Both use the same Caddyfile, pinned connector, public splits and site options. For a direct comparison keep the same site contract across runs.
+Use `-gateway headers` to train a shape profile with the optional header evidence, `-gateway shape` to measure the same policy without that option, or `-gateway precision` for the baseline. The benchmark selects shape enforcement for the headers experiment. All three use the same Caddyfile, pinned connector, public splits and site options. For a direct comparison keep the same site contract across runs.
 
 ```sh
 CGO_ENABLED=0 go run -mod=readonly ./cmd/waf-benchmark \
@@ -79,14 +79,18 @@ CGO_ENABLED=0 go run -mod=readonly ./cmd/waf-benchmark \
   -waf-dir "$HOME/tw-benchmarks/waf" -dataset csic -form-charset iso-8859-1 -gateway shape
 ```
 
-The benchmark serializes the trained profile and reloads it through the gateway operator. The extra syntax dictionaries use only the first four fifths of approved normal requests. The last fifth calibrates their cutoff. Both modes train the independent precision model on the entire normal split. No test record changes the policy. See [shape enforcement](operations.md#shape-enforcement) for the decision order and safety limits.
+The benchmark serializes the trained profile and reloads it through the gateway operator. The extra syntax dictionaries use only the first four fifths of approved normal requests. The last fifth calibrates their cutoff. All modes train the precision model on the entire normal split. No test record changes the policy. See [shape enforcement](operations.md#shape-enforcement) for the decision order and safety limits.
 
 | Result | Request path |
 | --- | --- |
 | `uniform_raw_target` | Direct Coraza transaction with uniform headers and the original logical target. Includes URI errors such as rule 200009. |
 | `caddy_http1` | Original HTTP/1 request line and uniform headers through Go's request parser, then the actual Caddy Coraza handler and an in-memory terminal handler. |
 | `caddy_http1_with_cookies` | Same path with the recorded Cookie fields restored for both CRS and the profile. These results cannot be attributed to shape checks alone. |
+| `caddy_http1_restored_headers` | Restores the recorded Cookie, User-Agent, Accept-Encoding and Accept-Language fields where present. Host and request framing stay under benchmark control. |
+| `caddy_http1_restored_unique` | Same restored fields with the method, target and form overlap check. Differences in headers alone do not make a request unique. |
 | `caddy_http1_unique_new_inputs` | Secondary view of `caddy_http1` excluding training overlap and repeated method, target and form combinations. |
+
+Keep `caddy_http1` as the primary original-target view. For full recall divide `waf_blocked` by `total` for anomalies. For normal requests use `not_passed_per_total` so a rejected request cannot silently disappear. Compare the restored view separately. The `header_signals` count describes the number of confirmed training signals, not the number of changed verdicts.
 
 Count `http1_rejected`, `waf_blocked` and `passed` separately. Their sum must equal `total`. Use `not_passed_per_total` to include every parser rejection. Use `blocked_per_inspected` only for the conditional WAF rate. An HTTP parser rejection gives no evidence of application attack detection. Report both denominators. Rule 10010 distinguishes additional shape blocks from existing profile and CRS blocks. The handler runs without a network listener, live origin, controller or temporary rules. It uses the connector's own URL handling after parsing. The raw logical view never changes the target.
 

@@ -5,6 +5,7 @@ import "iter"
 // ShapePolicy stores only class sequences and aggregate calibration evidence.
 // The slice length is checked on load so truncated dictionaries fail closed.
 type ShapePolicy struct {
+	HeaderSignals      map[string]uint8  `json:"header_signals,omitempty"`
 	Version            int               `json:"version"`
 	CalibrationSamples int               `json:"calibration_samples"`
 	CookieFit          int               `json:"cookie_fit"`
@@ -16,15 +17,7 @@ type ShapePolicy struct {
 // FitGatewayShapes fits the precision profile on both approved streams.
 // The additional syntax dictionaries never see calibration samples during fit.
 func FitGatewayShapes(fit, calibration iter.Seq2[Input, []string]) (*Profile, error) {
-	t, err := NewTrainer(true)
-	if err != nil {
-		return nil, err
-	}
-	_, err = fitShapes(fit, calibration, t)
-	if err != nil {
-		return nil, err
-	}
-	return t.Finish()
+	return FitGatewayProfile(cookieStream(fit), cookieStream(calibration), false)
 }
 
 func (p *Profile) validShape() bool {
@@ -39,6 +32,9 @@ func (p *Profile) validShape() bool {
 		if min(s.CookieFit, s.CookieCalibration) < minSamples || s.CookieFit > p.Samples-s.CalibrationSamples || s.CookieCalibration > s.CalibrationSamples {
 			return false
 		}
+	}
+	if !validHeaderSignals(s.HeaderSignals) {
+		return false
 	}
 	if s.Cutoff.Contract || s.Cutoff.Unseen < 5 || s.Cutoff.Unseen > maxBytes {
 		return false

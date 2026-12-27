@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"iter"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
@@ -52,7 +53,9 @@ type decision struct {
 // A local terminal handler records a pass. Never send a request upstream.
 // Treat unexpected errors as benchmark failures, never as detections.
 func throughHandler(handler caddyhttp.MiddlewareHandler, r record, cookies bool) (decision, error) {
-	req := r.readHTTP1(cookies)
+	return throughRequest(handler, r.readHTTP1(cookies))
+}
+func throughRequest(handler caddyhttp.MiddlewareHandler, req *http.Request) (decision, error) {
 	if req == nil {
 		return decision{rejected: true}, nil
 	}
@@ -115,20 +118,23 @@ func (tr gatewayTrack) add(label string, d decision) {
 }
 
 type gatewayResult struct {
-	PrecisionFit int                        `json:"precision_fit"`
-	Unique       gatewayTrack               `json:"caddy_http1_unique_new_inputs"`
-	Fit          int                        `json:"shape_fit,omitempty"`
-	Calibration  int                        `json:"shape_calibration,omitempty"`
-	Cutoff       *requestprofile.ShapeScore `json:"cutoff,omitempty"`
-	Raw          gatewayTrack               `json:"uniform_raw_target"`
-	Caddy        gatewayTrack               `json:"caddy_http1"`
-	Cookies      gatewayTrack               `json:"caddy_http1_with_cookies"`
+	Restored       gatewayTrack               `json:"caddy_http1_restored_headers"`
+	RestoredUnique gatewayTrack               `json:"caddy_http1_restored_unique"`
+	HeaderSignals  int                        `json:"header_signals,omitempty"`
+	PrecisionFit   int                        `json:"precision_fit"`
+	Unique         gatewayTrack               `json:"caddy_http1_unique_new_inputs"`
+	Fit            int                        `json:"shape_fit,omitempty"`
+	Calibration    int                        `json:"shape_calibration,omitempty"`
+	Cutoff         *requestprofile.ShapeScore `json:"cutoff,omitempty"`
+	Raw            gatewayTrack               `json:"uniform_raw_target"`
+	Caddy          gatewayTrack               `json:"caddy_http1"`
+	Cookies        gatewayTrack               `json:"caddy_http1_with_cookies"`
 }
 
 func (g *gatewayResult) scoreGateway(rows []record, waf coraza.WAF, handler caddyhttp.MiddlewareHandler, seen map[requestprofile.Input]bool) error {
 	type result struct {
-		raw, plain, cookie decision
-		err                error
+		raw, plain, cookie, restored decision
+		err                          error
 	}
 	all := make([]result, len(rows))
 	var wg sync.WaitGroup
@@ -144,6 +150,9 @@ func (g *gatewayResult) scoreGateway(rows []record, waf coraza.WAF, handler cadd
 				s.cookie = s.plain
 				if s.err == nil && len(r.headers.Values("Cookie")) != 0 {
 					s.cookie, s.err = throughHandler(handler, r, true)
+				}
+				if s.err == nil {
+					s.restored, s.err = throughRequest(handler, r.readWithHeaders(true, true))
 				}
 			}
 		})
@@ -161,10 +170,12 @@ func (g *gatewayResult) scoreGateway(rows []record, waf coraza.WAF, handler cadd
 		add := func(label string) {
 			if novel {
 				g.Unique.add(label, s.plain)
+				g.RestoredUnique.add(label, s.restored)
 			}
 			g.Raw.add(label, s.raw)
 			g.Caddy.add(label, s.plain)
 			g.Cookies.add(label, s.cookie)
+			g.Restored.add(label, s.restored)
 		}
 		add(rows[j].label)
 		if rows[j].label != "Valid" {
@@ -172,6 +183,16 @@ func (g *gatewayResult) scoreGateway(rows []record, waf coraza.WAF, handler cadd
 		}
 	}
 	return nil
+}
+
+func headerInputs(rows []record) iter.Seq2[requestprofile.Input, requestprofile.HeaderValues] {
+	return func(yield func(requestprofile.Input, requestprofile.HeaderValues) bool) {
+		for _, r := range rows {
+			if !yield(r.input(), requestprofile.HeaderValues{UserAgent: r.headers.Get("User-Agent"), Cookies: r.headers.Values("Cookie")}) {
+				return
+			}
+		}
+	}
 }
 
 func evaluateGateway(root string, ds dataset, charset, put, mode string) (*gatewayResult, error) {
@@ -183,9 +204,9 @@ func evaluateGateway(root string, ds dataset, charset, put, mode string) (*gatew
 	for _, r := range train {
 		seen[r.input()] = true
 	}
-	g := &gatewayResult{PrecisionFit: len(train), Unique: gatewayTrack{}, Raw: gatewayTrack{}, Caddy: gatewayTrack{}, Cookies: gatewayTrack{}}
+	g := &gatewayResult{PrecisionFit: len(train), Unique: gatewayTrack{}, Raw: gatewayTrack{}, Caddy: gatewayTrack{}, Cookies: gatewayTrack{}, Restored: gatewayTrack{}, RestoredUnique: gatewayTrack{}}
 	var p *requestprofile.Profile
-	if mode == "shape" {
+	if mode == "shape" || mode == "headers" {
 		for _, r := range train {
 			if r.label != "Valid" {
 				return nil, errors.New("non-normal shape training record")
@@ -193,9 +214,15 @@ func evaluateGateway(root string, ds dataset, charset, put, mode string) (*gatew
 		}
 		g.Fit = 4 * len(train) / 5
 		g.Calibration = len(train) - g.Fit
-		p, err = requestprofile.FitGatewayShapes(shapeInputs([][]record{train[:g.Fit]}, true), shapeInputs([][]record{train[g.Fit:]}, true))
+		if mode == "headers" {
+			p, err = requestprofile.FitGatewayProfile(headerInputs(train[:g.Fit]), headerInputs(train[g.Fit:]), true)
+			mode = "shape"
+		} else {
+			p, err = requestprofile.FitGatewayShapes(shapeInputs([][]record{train[:g.Fit]}, true), shapeInputs([][]record{train[g.Fit:]}, true))
+		}
 		if err == nil {
 			g.Cutoff = &p.Shape.Cutoff
+			g.HeaderSignals = len(p.Shape.HeaderSignals)
 		}
 	} else {
 		p, err = baseProfile(train, true)
@@ -229,7 +256,7 @@ func evaluateGateway(root string, ds dataset, charset, put, mode string) (*gatew
 }
 
 func runGateway(root, which, charset, put, mode string, w io.Writer) error {
-	if _, ok := datasets[which]; root == "" || (!ok && which != "all") || (mode != "shape" && mode != "precision") || (charset != "utf-8" && charset != "iso-8859-1") {
+	if _, ok := datasets[which]; root == "" || (!ok && which != "all") || (mode != "shape" && mode != "precision" && mode != "headers") || (charset != "utf-8" && charset != "iso-8859-1") {
 		return errors.New("invalid gateway mode, directory, selection or charset")
 	}
 	out := map[string]*gatewayResult{}
