@@ -68,6 +68,28 @@ The benchmark reports three views over exactly the same test records. The `sourc
 
 These public corpora are development benchmarks. Their scores do not estimate production accuracy or ARTEX recall. Validate a deployment candidate on independent traffic before enforcement.
 
+### Calibrate a separate request anomaly detector
+
+Run the [Go shape detector](../internal/requestprofile/shape.go) on the same pinned splits to measure application alerts independently of HTTP parsing and gateway interruptions.
+
+```sh
+CGO_ENABLED=0 go run -mod=readonly ./cmd/waf-benchmark \
+  -waf-dir "$HOME/tw-benchmarks/waf" -shape
+```
+
+This mode runs entirely in memory. It has no model calls, automatic actions or gateway policy options. Keep the original gateway results alongside it. An alert cannot allow or deny a request. The [OWASP CRS tuning guide](https://coreruleset.org/docs/2-how-crs-works/2-3-false-positives-and-tuning/) explains why false positives need context. Protocol checks and CRS thresholds stay in effect in the gateway.
+
+1. For each site, fit the existing route contracts and separate dictionaries of five adjacent byte classes on the first four fifths of approved normal records. Use the last fifth only for calibration. Both sets need at least 1,000 rows. A non-normal training label fails the run.
+2. Measure the largest number of unseen sequences **within one field**. Keep the path, argument names, argument values, cookie names and cookie values separate. Stable parameter layout and character class violations rank above syntax novelty. An extra optional parameter alone carries no such priority.
+3. Compare `target_and_form` with `with_cookies`. Each view has its own fit and cutoff. Split [Cookie pairs](https://www.rfc-editor.org/rfc/rfc6265#section-4.2.1) before a single percent decoding pass. Ignore opaque identifier shapes in cookies. Header order, browser versions and language preferences contribute no score. Never store raw cookie values in a profile or send them to a model. The default redacted access logs cannot reconstruct these inputs.
+4. Use the [split conformal outlier cutoff](https://arxiv.org/abs/2107.07511) at sorted rank `ceil((n+1) × 0.992)` among the calibration scores. Flag only scores strictly above the cutoff. Require more than five unseen sequences for syntax alone, since a single byte substitution can change five overlapping sequences. The 0.8% calibration budget assumes exchangeable normal traffic. Site changes and repeated public benchmark use invalidate any production guarantee.
+
+Read `shape_alerts.<dataset>[0]` for the primary result. The other four entries rotate the calibration block across the same training file. All five reuse the same test records. Never select the best run or pool them as independent tests.
+
+- In `classes`, divide `alerts` by `total` for `all_anomalies` and `Valid`. Unsupported test inputs remain in the denominators and produce no alert. Check `unsupported` for both classes. Each alert has one static reason.
+- In `unique_new_inputs`, exclude training overlap and keep the first test occurrence of each method, target and URL-encoded form. Cookie rotation does not create new inputs in this diagnostic. Distinct incidents can share an input.
+- Inspect per-class misses, test legitimate site changes and repeat on independent labeled traffic before drawing conclusions. ARTEX recorder provenance and LLM group scores do not supply request-level labels.
+
 ## Normal traffic
 
 For the [pinned benchmark mirror](https://github.com/msudol/Web-Application-Attack-Datasets/tree/424c6e1c1951570473d9d6c0227eaaac6fdd6d02/OriginalDataSets), place all four files in one directory. The evaluator verifies SHA-256 checksums and extracts only the methods and paths of normal requests. Use training data for tuning and report test results separately. The example projects the rule onto known fields and omits the unavailable ASN.

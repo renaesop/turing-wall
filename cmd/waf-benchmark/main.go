@@ -265,6 +265,7 @@ func main() {
 	dir := flag.String("waf-dir", "", "local pinned WAF splits")
 	which := flag.String("dataset", "all", "csic, ecml or all")
 	charset := flag.String("form-charset", "utf-8", "utf-8 or iso-8859-1")
+	shape := flag.Bool("shape", false, "measure offline shape alerts and calibration sensitivity without gateway enforcement")
 	precision := flag.Bool("precision", false, "calibrate recurring CRS signals on the trusted normal split")
 	allow := flag.Bool("allow-put", false, "evaluate the site with PUT enabled")
 	flag.Parse()
@@ -277,7 +278,17 @@ func main() {
 		put = "1"
 	}
 	slog.SetDefault(slog.New(slog.DiscardHandler))
-	if err := run(*dir, *which, *charset, put, *precision); err != nil {
+	var err error
+	if *shape {
+		if *precision || *allow || *charset != "utf-8" {
+			err = errors.New("-shape cannot be combined with gateway policy options")
+		} else {
+			err = runShapes(*dir, *which, os.Stdout)
+		}
+	} else {
+		err = run(*dir, *which, *charset, put, *precision)
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

@@ -49,6 +49,10 @@ func (p *Profile) validCalibration() bool {
 // Five adjacent classes disambiguate values whose individual trigrams
 // are common but whose longer sequences are absent from trusted traffic.
 func (c *Calibration) inspect(v string, train bool) int {
+	return inspectPatterns(c.Patterns, v, train)
+}
+
+func inspectPatterns(patterns map[uint64]bool, v string, train bool) int {
 	const boundary = 256
 	window := uint64(boundary)
 	unseen := 0
@@ -62,8 +66,8 @@ func (c *Calibration) inspect(v string, train bool) int {
 			continue
 		}
 		if train {
-			c.Patterns[window] = true
-		} else if !c.Patterns[window] {
+			patterns[window] = true
+		} else if !patterns[window] {
 			unseen++
 		}
 	}
