@@ -22,7 +22,7 @@ func (s *Snapshot) HeaderGroups() ([]HeaderEvidence, error) {
 	return query[HeaderEvidence](s, `
  WITH parsed AS (
   SELECT host, status, ts >= ? AS active,
-   try_cast(header_review AS STRUCT(kind VARCHAR,field VARCHAR,support VARCHAR,"rule" INTEGER,risk INTEGER,unseen INTEGER,cutoff INTEGER)) AS h
+   try_cast(try_cast(header_review AS JSON) AS STRUCT(kind VARCHAR,field VARCHAR,support VARCHAR,"rule" INTEGER,risk INTEGER,unseen INTEGER,cutoff INTEGER)) AS h
   FROM logs WHERE ts>=? AND header_review IS NOT NULL AND length(header_review) <= 1024
  ), grouped AS (
  SELECT host,h.kind AS kind,h.field AS field,h.support AS support,h."rule" AS "rule",

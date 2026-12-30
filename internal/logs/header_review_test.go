@@ -8,9 +8,9 @@ import (
 
 func TestHeaderGroups(t *testing.T) {
 	dir := t.TempDir()
-	data := `{"ts":900,"host":"site","status":403,"path":"/","header_review":{"kind":"uncertain","field":"cookie_name","support":"none","rule":930120,"risk":5,"cutoff":5,"unseen":0}}
+	data := `{"ts":900,"host":"site","status":403,"path":"/","header_review":{"kind":"uncertain","novel_field":"user_agent","field":"cookie_name","support":"none","rule":930120,"risk":5,"cutoff":5,"unseen":0}}
 {"ts":810,"host":"site","status":200,"path":"/","header_review":{"kind":"uncertain","field":"cookie_name","support":"none","rule":930120,"risk":5,"cutoff":5,"unseen":1}}
-{"ts":910,"host":"site","status":200,"path":"/","header_review":{"kind":"uncertain","field":"cookie_name","support":"none","rule":930120,"risk":5,"cutoff":5,"unseen":1}}
+{"ts":910,"host":"site","status":200,"path":"/","header_review":{"extra_metadata":true,"kind":"uncertain","field":"cookie_name","support":"none","rule":930120,"risk":5,"cutoff":5,"unseen":1}}
 {"ts":910,"host":"site","status":403,"path":"/","header_review":{"kind":"uncertain","field":"untrusted","support":"none","rule":930120,"risk":5,"cutoff":5,"unseen":0}}
 {"ts":920,"host":"site","status":200,"path":"/","header_review":"not an object"}
 {"ts":990,"host":"site","status":200,"path":"/"}`
