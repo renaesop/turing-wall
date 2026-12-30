@@ -135,25 +135,36 @@ func (tr gatewayTrack) add(label string, d decision) {
 }
 
 type gatewayResult struct {
-	Encoding       requestprofile.GrammarSupport `json:"accept_encoding,omitzero"`
-	Language       requestprofile.GrammarSupport `json:"accept_language,omitzero"`
-	Restored       gatewayTrack                  `json:"caddy_http1_restored_headers"`
-	RestoredUnique gatewayTrack                  `json:"caddy_http1_restored_unique"`
-	HeaderSignals  int                           `json:"header_signals,omitempty"`
-	PrecisionFit   int                           `json:"precision_fit"`
-	Unique         gatewayTrack                  `json:"caddy_http1_unique_new_inputs"`
-	Fit            int                           `json:"shape_fit,omitempty"`
-	Calibration    int                           `json:"shape_calibration,omitempty"`
-	Cutoff         *requestprofile.ShapeScore    `json:"cutoff,omitempty"`
-	Raw            gatewayTrack                  `json:"uniform_raw_target"`
-	Caddy          gatewayTrack                  `json:"caddy_http1"`
-	Cookies        gatewayTrack                  `json:"caddy_http1_with_cookies"`
+	Client          gatewayTrack                  `json:"caddy_http1_client_encoded"`
+	RejectedByCause map[string]gatewayTrack       `json:"client_retry_by_cause"`
+	Encoding        requestprofile.GrammarSupport `json:"accept_encoding,omitzero"`
+	Language        requestprofile.GrammarSupport `json:"accept_language,omitzero"`
+	Restored        gatewayTrack                  `json:"caddy_http1_restored_headers"`
+	RestoredUnique  gatewayTrack                  `json:"caddy_http1_restored_unique"`
+	HeaderSignals   int                           `json:"header_signals,omitempty"`
+	PrecisionFit    int                           `json:"precision_fit"`
+	Unique          gatewayTrack                  `json:"caddy_http1_unique_new_inputs"`
+	Fit             int                           `json:"shape_fit,omitempty"`
+	Calibration     int                           `json:"shape_calibration,omitempty"`
+	Cutoff          *requestprofile.ShapeScore    `json:"cutoff,omitempty"`
+	Raw             gatewayTrack                  `json:"uniform_raw_target"`
+	Caddy           gatewayTrack                  `json:"caddy_http1"`
+	Cookies         gatewayTrack                  `json:"caddy_http1_with_cookies"`
+}
+
+func newGatewayResult(fit int) *gatewayResult {
+	return &gatewayResult{
+		PrecisionFit: fit, Unique: gatewayTrack{}, Raw: gatewayTrack{}, Caddy: gatewayTrack{},
+		Client: gatewayTrack{}, RejectedByCause: map[string]gatewayTrack{},
+		Cookies: gatewayTrack{}, Restored: gatewayTrack{}, RestoredUnique: gatewayTrack{},
+	}
 }
 
 func (g *gatewayResult) scoreGateway(rows []record, waf coraza.WAF, handler caddyhttp.MiddlewareHandler, seen map[requestprofile.Input]bool) error {
 	type result struct {
-		raw, plain, cookie, restored decision
-		err                          error
+		raw, plain, client, cookie, restored decision
+		cause                                string
+		err                                  error
 	}
 	all := make([]result, len(rows))
 	var wg sync.WaitGroup
@@ -165,6 +176,14 @@ func (g *gatewayResult) scoreGateway(rows []record, waf coraza.WAF, handler cadd
 				s.raw.rule, s.err = inspect(waf, r, true)
 				if s.err == nil {
 					s.plain, s.err = throughHandler(handler, r, false)
+				}
+				s.client = s.plain
+				if s.err == nil && s.plain.rejected {
+					retry, cause := r.clientRetry()
+					s.cause = cause
+					if retry.target != r.target {
+						s.client, s.err = throughHandler(handler, retry, false)
+					}
 				}
 				s.cookie = s.plain
 				if s.err == nil && len(r.headers.Values("Cookie")) != 0 {
@@ -193,6 +212,13 @@ func (g *gatewayResult) scoreGateway(rows []record, waf coraza.WAF, handler cadd
 			}
 			g.Raw.add(label, s.raw)
 			g.Caddy.add(label, s.plain)
+			g.Client.add(label, s.client)
+			if s.cause != "" {
+				if g.RejectedByCause[s.cause] == nil {
+					g.RejectedByCause[s.cause] = gatewayTrack{}
+				}
+				g.RejectedByCause[s.cause].add(label, s.client)
+			}
 			g.Cookies.add(label, s.cookie)
 			g.Restored.add(label, s.restored)
 		}
@@ -228,7 +254,7 @@ func evaluateGateway(root string, ds dataset, charset, put, mode string) (*gatew
 	for _, r := range train {
 		seen[r.input()] = true
 	}
-	g := &gatewayResult{PrecisionFit: len(train), Unique: gatewayTrack{}, Raw: gatewayTrack{}, Caddy: gatewayTrack{}, Cookies: gatewayTrack{}, Restored: gatewayTrack{}, RestoredUnique: gatewayTrack{}}
+	g := newGatewayResult(len(train))
 	var p *requestprofile.Profile
 	if mode == "shape" || mode == "headers" {
 		for _, r := range train {

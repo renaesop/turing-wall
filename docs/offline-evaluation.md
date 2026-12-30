@@ -87,6 +87,8 @@ The benchmark serializes the trained profile and reloads it through the gateway 
 | --- | --- |
 | `uniform_raw_target` | Direct Coraza transaction with uniform headers and the original logical target. Includes URI errors such as rule 200009. |
 | `caddy_http1` | Original HTTP/1 request line and uniform headers through Go's request parser, then the actual Caddy Coraza handler and an in-memory terminal handler. |
+| `caddy_http1_client_encoded` | Diagnostic copy of the uniform track. Reuse each admitted decision. For a rejected origin-form target with spaces or an invalid path escape, encode spaces and stray percent signs on the client and repeat parsing and WAF evaluation. Keep all remaining rejections. |
+| `client_retry_by_cause` | Outcomes for the original HTTP/1 rejections only, grouped by the target's observed syntax and class. The groups partition the rejected records. `other` includes targets that stay unchanged. |
 | `caddy_http1_with_cookies` | Same path with the recorded Cookie fields restored for both CRS and the profile. These results cannot be attributed to shape checks alone. |
 | `caddy_http1_restored_headers` | Restores the recorded Cookie, User-Agent, Accept-Encoding and Accept-Language fields where present. Host and request framing stay under benchmark control. |
 | `caddy_http1_restored_unique` | Same restored fields with the method, target and form overlap check. Differences in headers alone do not make a request unique. |
@@ -95,6 +97,10 @@ The benchmark serializes the trained profile and reloads it through the gateway 
 Keep `caddy_http1` as the primary original-target view. For full recall divide `waf_blocked` by `total` for anomalies. For normal requests use `not_passed_per_total` so a rejected request cannot silently disappear. Compare the restored view separately. The `header_signals` count describes confirmed training signals. When present, `accept_encoding` and `accept_language` report fit and calibration support for each [enabled grammar](operations.md#shape-enforcement). These counts are independent of the number of changed verdicts. The uniform view does not carry those recorded fields. Use the restored view to measure their effect.
 
 Count `http1_rejected`, `waf_blocked` and `passed` separately. Their sum must equal `total`. Use `not_passed_per_total` to include every parser rejection. Use `blocked_per_inspected` only for the conditional WAF rate. An HTTP parser rejection gives no evidence of application attack detection. Report both denominators. Rule 10010 distinguishes additional shape blocks from existing profile and CRS blocks. The handler runs without a network listener, live origin, controller or temporary rules. It uses the connector's own URL handling after parsing. The raw logical view never changes the target.
+
+The client diagnostic preserves valid escapes, parameter order, repeated keys, the method and the body. It never adds a leading slash or changes a live request. The same transformation applies to every label. A retry that reaches the WAF can still be blocked. Never substitute its outcome for the original or add it to the primary denominator. See [RFC 9112 section 3](https://www.rfc-editor.org/rfc/rfc9112#section-3) for the rules on invalid request lines.
+
+To understand the effect of structure checks, keep the model inputs fixed and compare final actions on the same records. The site profile can already account for a structural alert. CRS blocking evaluation also precedes rule 10010. A zero count for that final rule alone cannot tell you how often the detector evaluated, alerted, or overlapped another decision.
 
 ### Calibrate a separate request anomaly detector
 

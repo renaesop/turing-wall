@@ -46,6 +46,24 @@ func TestGatewayConnector(t *testing.T) {
 		if rule, err := inspect(waf, invalid, true); err != nil || rule != 200009 {
 			t.Fatal("lost URI safety", rule, err)
 		}
+		if mode == "shape" {
+			g := newGatewayResult(len(normal))
+			otherLabel := space
+			otherLabel.label = "Anomaly"
+			err := g.scoreGateway([]record{simple, invalid, space, space, otherLabel}, waf, h, map[requestprofile.Input]bool{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, client := g.Caddy["Valid"], g.Client["Valid"]
+			if raw.Total != 4 || raw.Rejected != 3 || raw.Inspected != 1 || client.Total != 4 || client.Inspected != 4 ||
+				g.RejectedByCause["space"]["Valid"].Total != 2 || g.RejectedByCause["bad_path_escape"]["Valid"].Total != 1 {
+				t.Fatalf("client retry changed primary accounting: %+v %+v", raw, client)
+			}
+			if g.Caddy["all_anomalies"].Rejected != 1 || g.Client["all_anomalies"].Inspected != 1 ||
+				g.RejectedByCause["space"]["all_anomalies"].Blocked*2 != g.RejectedByCause["space"]["Valid"].Blocked {
+				t.Fatal("replay depended on label or lost an anomaly")
+			}
+		}
 		for i, x := range []record{simple, changed, layout, invalid, space} {
 			d, err := throughHandler(h, x, true)
 			if err != nil {
@@ -61,6 +79,32 @@ func TestGatewayConnector(t *testing.T) {
 			if d.rejected != (i >= 3) || d.rule != want {
 				t.Errorf("%s sample %d, decision %+v", mode, i, d)
 			}
+		}
+	}
+}
+
+func TestOfflineClientRetry(t *testing.T) {
+	for _, tc := range []struct{ original, want, cause string }{
+		{"/two words?q=a+b&q=%2f&x=%20", "/two%20words?q=a+b&q=%2f&x=%20", "space"},
+		{"/items?q=a b&x=1", "/items?q=a%20b&x=1", "space"},
+		{"/50%/a%2F%25", "/50%25/a%2F%25", "bad_path_escape"},
+		{"/a%z b?q=1", "/a%25z%20b?q=1", "space_and_bad_path_escape"},
+		{"/already%20valid", "/already%20valid", "other"},
+		{"relative path", "relative path", "other"},
+		{"/a\nb c", "/a\nb c", "other"},
+		{"/a\rb c", "/a\rb c", "other"},
+	} {
+		r := record{method: "POST", target: tc.original, proto: "HTTP/1.1", body: "a=red+blue", label: "held-out"}
+		copy, cause := r.clientRetry()
+		if cause != tc.cause || copy.target != tc.want || r.target != tc.original || copy.body != r.body ||
+			copy.method != r.method || copy.proto != r.proto || copy.label != r.label {
+			t.Fatal(tc)
+		}
+		if again, _ := copy.clientRetry(); again.target != copy.target {
+			t.Fatal("double encoding", tc)
+		}
+		if cause != "other" && (r.admitted() || !copy.admitted()) {
+			t.Fatal("unexpected HTTP admission", tc)
 		}
 	}
 }

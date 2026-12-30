@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -183,6 +184,31 @@ func serialized(s string) string {
 		}
 	}
 	return out.String()
+}
+
+// clientRetry is a separate offline view of a rejected request. Keep the
+// original record intact. Only serialize origin-form targets, without
+// inventing paths, decoding escapes, or rebuilding parameter lists.
+func (r record) clientRetry() (record, string) {
+	if !strings.HasPrefix(r.target, "/") || strings.ContainsAny(r.target, "\r\n") {
+		return r, "other"
+	}
+	path, _, _ := strings.Cut(r.target, "?")
+	_, err := url.PathUnescape(path)
+	space := strings.Contains(r.target, " ")
+	var cause string
+	switch {
+	case space && err != nil:
+		cause = "space_and_bad_path_escape"
+	case space:
+		cause = "space"
+	case err != nil:
+		cause = "bad_path_escape"
+	default:
+		return r, "other"
+	}
+	r.target = serialized(r.target)
+	return r, cause
 }
 
 // admitted tests the unmodified request line against Go's HTTP/1 parser.
