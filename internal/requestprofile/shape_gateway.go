@@ -5,6 +5,7 @@ import "iter"
 // ShapePolicy stores only class sequences and aggregate calibration evidence.
 // The slice length is checked on load so truncated dictionaries fail closed.
 type ShapePolicy struct {
+	Review             *HeaderReview     `json:"review,omitempty"`
 	Encoding           GrammarSupport    `json:"accept_encoding,omitzero"`
 	Language           GrammarSupport    `json:"accept_language,omitzero"`
 	HeaderSignals      map[string]uint8  `json:"header_signals,omitempty"`
@@ -39,7 +40,7 @@ func (p *Profile) validShape() bool {
 	if !s.Encoding.valid(fit, s.CalibrationSamples) || !s.Language.valid(fit, s.CalibrationSamples) {
 		return false
 	}
-	if !validHeaderSignals(s.HeaderSignals) {
+	if !s.Review.valid(fit, s.CalibrationSamples) || !validHeaderSignals(s.HeaderSignals) {
 		return false
 	}
 	if s.Cutoff.Contract || s.Cutoff.Unseen < 5 || s.Cutoff.Unseen > maxBytes {

@@ -30,6 +30,7 @@ type point struct {
 	Hour, Clusters, Hits int64
 }
 type view struct {
+	Headers                           HeaderBatch
 	LogOnly, NGINX                    bool
 	Page, Title, Mode                 string
 	Good, Ready, Approve, Model, Hold bool
@@ -68,6 +69,15 @@ func (c *Control) page(slug, id string, now int64) (v view, err error) {
 		slug = "overview"
 	}
 	v.Page = slug
+	if slug == "overview" {
+		v.Headers, err = get(c, "header_review", HeaderBatch{})
+		if err != nil {
+			return v, err
+		}
+		if v.Headers.End < now-14*logs.Day {
+			v.Headers = HeaderBatch{}
+		}
+	}
 	v.Total = c.cfg.Days
 	v.Model = c.cfg.ModelURL != ""
 	for _, p := range pages {

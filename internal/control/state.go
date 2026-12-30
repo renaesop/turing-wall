@@ -15,6 +15,7 @@ import (
 )
 
 type Config struct {
+	HeaderModelReview                                                                       bool
 	Gateway, SocketDir                                                                      string
 	WindowSeconds                                                                           int64
 	SlackSecret, SlackTeam, PagerDutyKey                                                    string

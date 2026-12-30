@@ -144,13 +144,13 @@ func (s *Snapshot) Close() { s.db.Close(); os.RemoveAll(s.spill) }
 
 const columns = `ts VARCHAR, host VARCHAR, client_ip VARCHAR, "asn" UINTEGER, country VARCHAR,
  ja4 VARCHAR, ja4h VARCHAR, method VARCHAR, path VARCHAR, path_template VARCHAR,
- status USMALLINT, ua VARCHAR, matched_rule VARCHAR, action VARCHAR, "release" BOOLEAN`
+ status USMALLINT, ua VARCHAR, matched_rule VARCHAR, action VARCHAR, "release" BOOLEAN, header_review VARCHAR`
 
 // No schema inference on JSON bodies. Only approved columns reach the snapshot.
 const jsonSchema = `{ts:'VARCHAR',host:'VARCHAR',client_ip:'VARCHAR','asn':'UINTEGER',
  country:'VARCHAR',ja4:'VARCHAR',ja4h:'VARCHAR',method:'VARCHAR',path:'VARCHAR',
  path_template:'VARCHAR',status:'USMALLINT',ua:'VARCHAR',matched_rule:'VARCHAR',
- action:'VARCHAR','release':'BOOLEAN'}`
+ action:'VARCHAR','release':'BOOLEAN',header_review:'VARCHAR'}`
 
 func Open(dir string, end int64, recent bool) (*Snapshot, error) {
 	return OpenWindow(dir, end, recent, Window)
@@ -236,7 +236,7 @@ func OpenWindow(dir string, end int64, recent bool, seconds int64) (snap *Snapsh
 		var selected []string
 		for _, name := range names {
 			switch name {
-			case "ts", "host", "client_ip", "asn", "country", "ja4", "ja4h", "method", "path", "path_template", "status", "ua", "matched_rule", "action", "release":
+			case "ts", "host", "client_ip", "asn", "country", "ja4", "ja4h", "method", "path", "path_template", "status", "ua", "matched_rule", "action", "release", "header_review":
 				selected = append(selected, `"`+name+`"`)
 			}
 		}
@@ -262,7 +262,7 @@ func OpenWindow(dir string, end int64, recent bool, seconds int64) (snap *Snapsh
  CASE WHEN regexp_full_match(p,'[0-9]+') OR contains(p,'@') THEN ':id'
  WHEN regexp_full_match(p,'(?i)[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}') THEN ':uuid'
  WHEN regexp_full_match(p,'(?i)[a-f0-9]{20,}') THEN ':hash' ELSE p END),'/')) path_template,
- status,left(coalesce(ua,''),100) ua,matched_rule,action,coalesce(release,false) AS "release"
+ status,left(coalesce(ua,''),100) ua,matched_rule,action,coalesce(release,false) AS "release",header_review
  FROM src WHERE t>=? AND t<? AND host<>'' AND path IS NOT NULL AND status BETWEEN 100 AND 599`, low, end); err != nil {
 		return nil, err
 	}

@@ -73,6 +73,10 @@ func config() (control.Config, error) {
 	if _, err = logs.WindowWidth(c.WindowSeconds); err != nil {
 		return c, err
 	}
+	c.HeaderModelReview, err = strconv.ParseBool(env("HEADER_MODEL_REVIEW", "false"))
+	if err != nil {
+		return c, errors.New("invalid HEADER_MODEL_REVIEW")
+	}
 	c.Sampling, err = strconv.ParseBool(env("SAMPLING_ENABLED", "false"))
 	return c, err
 }

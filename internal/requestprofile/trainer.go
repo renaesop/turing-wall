@@ -16,6 +16,7 @@ import (
 // Trainer runs a local copy of the pinned CRS. Only operator-approved
 // normal inputs belong here. There is no online feedback from the gateway.
 type Trainer struct {
+	review             reviewFit
 	encoding, language grammarFit
 	model              *Profile
 	waf                coraza.WAF
@@ -84,6 +85,7 @@ func (t *Trainer) observe(x Input, h HeaderValues, calibration bool) error {
 	tx.AddRequestHeader("Host", "training.invalid")
 	tx.SetServerName("training.invalid")
 	if t.headerVotes != nil {
+		t.review.observe(x, h, calibration)
 		if len(h.AcceptEncoding)+len(h.AcceptLanguage) > 0 {
 			key := digest(digest(x.Method) + digest(x.Target) + digest(x.Form))
 			if err := t.encoding.observe(key, h.AcceptEncoding, codingToken, calibration); err != nil {

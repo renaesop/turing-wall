@@ -77,6 +77,18 @@ func TestHeaderReview(t *testing.T) {
 				t.Errorf("mode=%s grammar: got %+v want %d err=%v", mode, d, want, e)
 			}
 		}
+		// This previously unseen client syntax is advisory. The actual
+		// request should reach the terminal in all three modes.
+		unusual := normal(301)
+		unusual.headers.Set("Cookie", "tag=simple")
+		unusual.headers.Set("Accept-Language", "en-GB, de-AT;q=0.8, es;q=0.5")
+		result, e := throughRequest(h, unusual.readWithHeaders(true, true))
+		if e != nil || result.rule != 0 || result.rejected {
+			t.Fatalf("unexpected shadow enforcement: %+v %v", result, e)
+		}
+		if (result.review.NovelField == "accept_language") != (mode != "precision") {
+			t.Errorf("missing or unexpected shadow measurement in %s: %+v", mode, result.review)
+		}
 		// A header must not erase unfamiliar path evidence or an ambiguous
 		// duplicate field, even if its capture would qualify in isolation.
 		for i := range 3 {

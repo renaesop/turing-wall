@@ -80,6 +80,9 @@ func (r *profileRule) Evaluate(tx plugintypes.TransactionState, method string) b
 		}
 		f, err := r.shape.Inspect(x, cookies)
 		complete = err == nil
+		if complete && r.model.Shape.Review != nil {
+			r.observeHeaders(tx, x, f, reason)
+		}
 		familiarShape = complete && f.Score.Unseen == 0 && !f.Alert
 		// A confirmed field violation vetoes a credit from any other field.
 		// Existing shape and site denials retain their reason codes.

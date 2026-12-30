@@ -257,7 +257,22 @@ func (c *Control) Scan(end int64) error {
 			audit(c.db, now, "webhook_error", event.ID)
 		}
 	}
+	headers, err := c.headerBatch(s, end)
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	review := !held && generation == c.generation
+	c.mu.Unlock()
+	if review {
+		c.assessHeaders(&headers)
+	}
 	return c.transact(func(tx *sql.Tx) error {
+		if len(headers.Groups) != 0 {
+			if err := put(tx, "header_review", headers); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.Exec("DELETE FROM events WHERE ts<? AND status!='active'", end-14*logs.Day); err != nil {
 			return err
 		}

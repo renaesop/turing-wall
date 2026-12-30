@@ -328,6 +328,9 @@ func (e *edge) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyhttp.
 	if body != nil {
 		body.metadata(row, sampling)
 	}
+	if review := TakeHeaderObservation(r); review.Kind != "" {
+		row["header_review"] = review
+	}
 	row["status"] = code
 	row["action"] = action
 	row["ts"] = float64(time.Now().UnixMilli()) / 1000

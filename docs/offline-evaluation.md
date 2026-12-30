@@ -70,6 +70,8 @@ These public corpora are development benchmarks. Their scores do not estimate pr
 
 ### Exercise the gateway handler
 
+With `-gateway headers`, each class can include `header_shadow`. Keys combine the advisory category, field, normal support and actual response decision. The separate `novelty_total/passed` and `novelty_total/blocked` entries overlap those categories. Never add them to detections. Compare each class against the same frozen profile and site settings. Count newly flagged normal traffic, missed attacks flagged for review and already blocked requests separately. The raw transaction track has no Caddy correlation ID.
+
 Use `-gateway headers` to train a shape profile with the optional header evidence, `-gateway shape` to measure the same policy without that option, or `-gateway precision` for the baseline. The benchmark selects shape enforcement for the headers experiment. All three use the same Caddyfile, pinned connector, public splits and site options. For a direct comparison keep the same site contract across runs.
 
 ```sh

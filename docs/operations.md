@@ -193,6 +193,24 @@ Route checks require at least 100 samples and at most eight distinct layouts. Fi
 
 These are deterministic anomaly checks. They provide no probability estimate. In enforcement mode a blocking profile match returns 403 under rule 10008, independently of the control plane's temporary rule modes, model approvals and emergency stop. The profile defaults to off. Keep it in observation until local false positives are acceptable.
 
+#### Advisory header review
+
+Retrain with `-header-evidence` to add advisory User-Agent and Accept-Language dictionaries. Existing profiles continue to work. Both `shadow` and `shape` can collect observations. The advisory result never adjusts the enforcement score. Shape mode still applies its existing enforcement and calibrated credits.
+
+Each field needs at least 1,000 nonempty fit and 1,000 nonempty calibration records. Fit stores character classes in separate five-gram dictionaries. Use the larger unseen count across the two fields. The joint cutoff follows the existing strict upper quantile for a 0.1% calibration budget, with a minimum cutoff of five. The calibration data cannot introduce patterns. A field exceeding its dictionary bound is omitted. Test on held-out client families and independent sites. A new or rare client can look unusual.
+
+Cookie context support uses a digest of the method, exact path, case-sensitive cookie name and coarse value class. It requires five distinct approved method, target and form combinations followed by two additional combinations in calibration. Repetition, overlap and ambiguous duplicate cookies cannot supply support. Exceeding the bounded training context set disables this signal. No cookie value enters the profile. Context evidence alone grants no exception.
+
+The Caddy JSON log adds `header_review` for relevant transactions. Keep the connector's generated transaction IDs and leave its client-selected ID header unset. The bounded, one-shot correlation table can drop observations during overload or after one minute. The final HTTP status stays separate. The record carries the field category, first relevant rule ID, inbound score, normal evidence and novelty measurements. Several matches in the same field count as one source. A zero rule ID indicates no attributed header signature.
+
+- `novel` records new structure. `uncertain` records an isolated signal without normal support.
+- `familiar` identifies a recurring capture or confirmed cookie context. `conflict` flags support accompanied by other risks.
+- `corroborated` records other risk evidence alongside the header finding. No category proves intent.
+
+The overview shows up to 20 groups from the latest nonempty window within 14 days. DuckDB compares each group with its prior ten minutes. Grouping uses the site, field category, rule ID, normal support and observation type. Clients may be unrelated. A 403 can also come from the origin.
+
+Set `HEADER_MODEL_REVIEW=true` only with approved outbound model access. In addition to existing traffic reviews, the controller may review the first uncertain or conflicting group per scan, with two parallel assessments and an independent third assessment on a split. Only the group category, field, rule, support, window, counts and maximum score enter this additional review. It omits the host, client identifiers, request values and ground truth. Model errors leave the local evidence visible. These results cannot generate a rule, alter a score or approve an action. Defaults keep this additional model review off.
+
 ## Configuration
 
 Start with [.env.example](../.env.example). Leave the model URL, webhook URL and PagerDuty routing key empty for local-only operation.

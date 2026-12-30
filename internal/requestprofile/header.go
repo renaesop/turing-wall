@@ -51,6 +51,9 @@ func FitGatewayProfile(fit, calibration iter.Seq2[Input, HeaderValues], headers 
 			signals[k] = headerSupport
 		}
 	}
+	if headers {
+		t.model.Shape.Review = t.review.finish()
+	}
 	t.model.Shape.HeaderSignals = signals
 	t.model.Shape.Encoding = t.encoding.confirmed()
 	t.model.Shape.Language = t.language.confirmed()

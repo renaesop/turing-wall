@@ -15,6 +15,7 @@ import (
 	"github.com/caddyserver/caddy/v2/modules/caddyhttp"
 	_ "github.com/corazawaf/coraza-caddy/v2"
 	"github.com/corazawaf/coraza/v3"
+	"github.com/renaesop/turing-wall/gateway"
 	"github.com/renaesop/turing-wall/internal/benchdata"
 	"github.com/renaesop/turing-wall/internal/requestprofile"
 )
@@ -46,6 +47,7 @@ func loadHandler(conf string) (caddyhttp.MiddlewareHandler, func(), error) {
 }
 
 type decision struct {
+	review   gateway.HeaderObservation
 	rejected bool
 	rule     int
 }
@@ -69,28 +71,30 @@ func throughRequest(handler caddyhttp.MiddlewareHandler, req *http.Request) (dec
 		w.WriteHeader(http.StatusNoContent)
 		return nil
 	}))
+	review := gateway.TakeHeaderObservation(req)
 	if err == nil && passed && rec.Code == http.StatusNoContent {
-		return decision{}, nil
+		return decision{review: review}, nil
 	}
 	var hit caddyhttp.HandlerError
 	var rule int
 	if !passed && errors.As(err, &hit) && hit.Err != nil && hit.StatusCode >= 400 && hit.StatusCode < 500 {
 		if _, scanErr := fmt.Sscanf(hit.Err.Error(), "interruption triggered by rule %d", &rule); scanErr == nil && rule > 0 {
-			return decision{rule: rule}, nil
+			return decision{rule: rule, review: review}, nil
 		}
 	}
 	return decision{}, errors.New("unexpected Caddy WAF outcome")
 }
 
 type gatewayCounts struct {
-	Total           int         `json:"total"`
-	Rejected        int         `json:"http1_rejected"`
-	Inspected       int         `json:"inspected"`
-	Blocked         int         `json:"waf_blocked"`
-	Passed          int         `json:"passed"`
-	Rules           map[int]int `json:"interruption_rules"`
-	BlockedFraction *float64    `json:"blocked_per_inspected"`
-	FailureFraction float64     `json:"not_passed_per_total"`
+	Shadow          map[string]int `json:"header_shadow,omitempty"`
+	Total           int            `json:"total"`
+	Rejected        int            `json:"http1_rejected"`
+	Inspected       int            `json:"inspected"`
+	Blocked         int            `json:"waf_blocked"`
+	Passed          int            `json:"passed"`
+	Rules           map[int]int    `json:"interruption_rules"`
+	BlockedFraction *float64       `json:"blocked_per_inspected"`
+	FailureFraction float64        `json:"not_passed_per_total"`
 }
 type gatewayTrack map[string]*gatewayCounts
 
@@ -101,6 +105,19 @@ func (tr gatewayTrack) add(label string, d decision) {
 		tr[label] = c
 	}
 	c.Total++
+	if d.review.Kind != "" {
+		if c.Shadow == nil {
+			c.Shadow = map[string]int{}
+		}
+		action := "passed"
+		if d.rule != 0 {
+			action = "blocked"
+		}
+		c.Shadow[d.review.Kind+"/"+d.review.Field+"/"+d.review.Support+"/"+action]++
+		if d.review.NovelField != "" {
+			c.Shadow["novelty_total/"+action]++
+		}
+	}
 	if d.rejected {
 		c.Rejected++
 	} else {

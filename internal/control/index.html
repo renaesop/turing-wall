@@ -35,6 +35,16 @@
 <b style="height:{{height .Clusters $.Peak}}%"></b><b style="height:{{height .Hits $.Peak}}%"></b><small>{{.Label}}</small></div>{{end}}
 {{if not (or .Clusters .Hits)}}<span>No anomalies or actions in the past day</span>{{end}}
 </div></section>
+{{with .Headers}}{{if .Groups}}
+<section><div class="between"><h2>Header review <small>Shadow</small></h2><small>{{stamp .End}} UTC · {{.Seconds}} s</small></div>
+<p>Latest nonempty window · Up to 20 groups. Observations never change the gateway response. A 403 is not a verdict on intent.</p>
+{{if .Failed}}<p>Model review unavailable. Inspect these observations manually.</p>{{end}}
+{{if .Assessment}}<p>Advisory review of the first group · {{.ReviewMS}} ms</p>
+<p>Threat {{pct .Assessment.Malicious}} · {{.Threat}}</p>
+<p>Benign {{pct .Assessment.Benign}} · {{.Benign}}</p>
+{{if .Arbitration}}<p>Independent review · {{.Judge}}</p>{{end}}{{end}}
+{{range .Groups}}<div class="row"><div>{{.Host}} · {{.Field}} · {{.Kind}}<small>{{if .Rule}}CRS {{.Rule}} · {{end}}Peak score {{.Risk}} · Normal support {{.Support}} · {{.Novel}} structural alerts</small></div><div>{{.N}} requests<small>{{.Denied}} returned 403 · {{.Prior}} in prior 10 min</small></div></div>{{end}}
+</section>{{end}}{{end}}
 <div class="split"><section><div class="between"><h2>Recent events</h2><a href="/triage">View all →</a></div>
 {{range .Recent}}<a class="row" href="/triage?id={{.ID}}"><div>{{.Group.Host}}<small>{{.Reason}}</small></div><time>{{stamp .TS}}</time></a>{{else}}<div class="empty">No events to review</div>{{end}}
 {{if not .Model}}<small>No model configured. Statistical alerts only.</small>{{end}}</section>
