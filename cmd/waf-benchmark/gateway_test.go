@@ -112,13 +112,13 @@ func TestOfflineClientRetry(t *testing.T) {
 func TestGatewayDenominators(t *testing.T) {
 	tr := gatewayTrack{}
 	tr.add("Valid", decision{rejected: true})
-	if tr["Valid"].BlockedFraction != nil || tr["Valid"].FailureFraction != 1 {
+	if tr["Valid"].BlockedFraction != nil || tr["Valid"].FailureFraction != 1 || tr["Valid"].ParserFraction != 1 || tr["Valid"].DetectionFraction != 0 {
 		t.Fatal("rejected sample disappeared")
 	}
 	tr.add("Valid", decision{rule: 10008})
 	tr.add("Valid", decision{})
 	c := tr["Valid"]
-	if c.Total != 3 || c.Rejected != 1 || c.Inspected != 2 || c.Blocked != 1 || c.Passed != 1 || *c.BlockedFraction != .5 || c.FailureFraction != 2.0/3 {
+	if c.Total != 3 || c.Rejected != 1 || c.Inspected != 2 || c.Blocked != 1 || c.Passed != 1 || *c.BlockedFraction != .5 || c.ParserFraction != 1.0/3 || c.DetectionFraction != 1.0/3 || c.FailureFraction != 2.0/3 {
 		t.Fatal(c)
 	}
 }

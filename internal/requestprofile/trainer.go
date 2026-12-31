@@ -16,6 +16,7 @@ import (
 // Trainer runs a local copy of the pinned CRS. Only operator-approved
 // normal inputs belong here. There is no online feedback from the gateway.
 type Trainer struct {
+	collisions         collisionFit
 	review             reviewFit
 	encoding, language grammarFit
 	model              *Profile
@@ -130,6 +131,7 @@ func (t *Trainer) observe(x Input, h HeaderValues, calibration bool) error {
 		return errors.New("cannot inspect training request")
 	}
 	if t.headerVotes != nil {
+		t.collisions.observe(tx.MatchedRules(), x, calibration)
 		if err := t.observeHeader(tx.MatchedRules(), x, calibration); err != nil {
 			return err
 		}

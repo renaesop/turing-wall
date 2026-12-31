@@ -5,8 +5,8 @@ import (
 	"strings"
 )
 
-// HeaderReview is only used for shadow decisions. It cannot change a
-// threshold, issue a credit or contribute to a shape enforcement score.
+// HeaderReview powers advisory observations. In context mode its novelty
+// score can also veto a proposed adjustment, never authorize one by itself.
 type HeaderReview struct {
 	Agent          FieldModel       `json:"agent"`
 	Language       FieldModel       `json:"language"`

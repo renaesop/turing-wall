@@ -18,6 +18,8 @@ func TestGatewayShapeBounds(t *testing.T) {
 		func(s *ShapePolicy) { s.Version++ },
 		func(s *ShapePolicy) { s.CalibrationSamples = 999 },
 		func(s *ShapePolicy) { s.CookieFit = 1000 },
+		func(s *ShapePolicy) { s.Collisions = map[string]uint8{digest("token"): support} },
+		func(s *ShapePolicy) { s.Collisions = map[string]uint8{"broken": headerSupport} },
 		func(s *ShapePolicy) { s.Cutoff.Unseen = 4 },
 		func(s *ShapePolicy) { s.Patterns[0] = nil },
 		func(s *ShapePolicy) { s.Patterns = s.Patterns[:2] },

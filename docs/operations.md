@@ -177,7 +177,23 @@ The existing precision model uses both approved files. Only the first file contr
 
 The trainer records a digest of the method, rule, field category, captured token, boundary position and punctuation pattern. It collapses alphanumeric runs. A signal needs five distinct decoded paths during fitting and two more during calibration. Repeated paths, query changes and replaying a fit path cannot supply independent confirmation. Path support sets are discarded. Keep the profile private.
 
-Only a single critical scanner signature on User-Agent (913100) or a file signature embedded in a simple Cookie name or value (930120) can qualify. The request must pass the site checks, have no unseen shape sequences and have complete body coverage. Duplicate Cookie or User-Agent fields, ambiguous captures and multiple scored findings prevent this adjustment. When the inbound score and threshold are both five, shape mode raises the threshold to six for this transaction while retaining the original rule and score. Shadow mode only logs the counterfactual decision. Header values are controlled by clients and a malicious request can share the learned pattern. Validate on independent traffic and review both newly admitted normal and anomalous requests before enabling it.
+In `shape` mode, only a single critical scanner signature on User-Agent (913100) or a file signature embedded in a simple Cookie name or value (930120) can qualify. The request must pass the site checks, have no unseen shape sequences and have complete body coverage. Duplicate Cookie or User-Agent fields, ambiguous captures and multiple scored findings prevent this adjustment. When the inbound score and threshold are both five, shape mode raises the threshold to six for this transaction while retaining the original rule and score. Shadow mode only logs the counterfactual decision. Header values are controlled by clients and a malicious request can share the learned pattern. Validate on independent traffic and review both newly admitted normal and anomalous requests before enabling it.
+
+**Experimental context mode.** `TW_PROFILE_MODE=context` extends `shape` with a second way to review recurring matches. It requires a header profile with a calibrated User-Agent model. Refit with `-header-evidence` to learn the additional keys. The default remains `shadow`. Older profiles without these keys cannot grant a contextual adjustment.
+
+The trainer groups captures by pinned CRS rule, field role and matched token. A key needs five distinct decoded paths in the fit stream and two additional paths in calibration. At least two fit paths must support the current HTTP method. A new method cannot qualify during calibration. The profile stores digests and capped counts. Even digests can reveal low-entropy values to someone with the profile. Protect it like the input data.
+
+The gateway requires complete body coverage, a satisfied site contract and a request within the calibrated shape and header cutoffs. Duplicate reviewed header lines, an unrecognized scoring rule or an unexplained score prevent the new adjustment. The existing shape and precision decisions still apply. Header novelty alone cannot authorize a change.
+
+| Evidence | Limits |
+| --- | --- |
+| User-Agent (913100) | A single embedded capture in a product string with a version separator and a space. |
+| Cookie names or values and argument names or values (930120, 932260) | Embedded, bounded captures with checks for path boundaries and structured operators. Cookie matches also require calibrated cookie syntax. |
+| Cookie value (932250) | A complete, case-sensitive match of the value evaluated by CRS, with additional syntax restrictions. |
+| Request filename (930130) | An embedded capture outside standalone path segments. |
+| Extension policy (920440) | Only as a second, independently confirmed signal alongside one of the above. |
+
+With the standard threshold of five, a supported five-point match can move the threshold to six for this request. A ten-point match requires the specific extension pair and can move it to eleven. The original score and rules remain available. The `turing_wall calibrated collision` log records the rule, field role, extension flag, original risk, adjusted threshold and header novelty against its cutoff. It omits matched values. An attack that shares these characteristics can pass. Compare paired decisions on separate traffic, including anomalies, before considering this mode. Select `shape` to disable only the extra adjustments.
 
 **Optional negotiation checks.** With `-header-evidence`, the same two input streams can include `accept_encoding` and `accept_language` arrays. Each entry represents a field line. Omit a field from training to leave its grammar disabled. Existing profiles have both checks disabled.
 
@@ -195,7 +211,7 @@ These are deterministic anomaly checks. They provide no probability estimate. In
 
 #### Advisory header review
 
-Retrain with `-header-evidence` to add advisory User-Agent and Accept-Language dictionaries. Existing profiles continue to work. Both `shadow` and `shape` can collect observations. The advisory result never adjusts the enforcement score. Shape mode still applies its existing enforcement and calibrated credits.
+Retrain with `-header-evidence` to add advisory User-Agent and Accept-Language dictionaries. Existing profiles continue to work. The `shadow`, `shape` and `context` modes can collect observations. The advisory report never adjusts the enforcement score. Context mode independently checks header novelty as a veto. Shape mode still applies its existing enforcement and calibrated credits.
 
 Each field needs at least 1,000 nonempty fit and 1,000 nonempty calibration records. Fit stores character classes in separate five-gram dictionaries. Use the larger unseen count across the two fields. The joint cutoff follows the existing strict upper quantile for a 0.1% calibration budget, with a minimum cutoff of five. The calibration data cannot introduce patterns. A field exceeding its dictionary bound is omitted. Test on held-out client families and independent sites. A new or rare client can look unusual.
 

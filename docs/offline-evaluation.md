@@ -70,9 +70,9 @@ These public corpora are development benchmarks. Their scores do not estimate pr
 
 ### Exercise the gateway handler
 
-With `-gateway headers`, each class can include `header_shadow`. Keys combine the advisory category, field, normal support and actual response decision. The separate `novelty_total/passed` and `novelty_total/blocked` entries overlap those categories. Never add them to detections. Compare each class against the same frozen profile and site settings. Count newly flagged normal traffic, missed attacks flagged for review and already blocked requests separately. The raw transaction track has no Caddy correlation ID.
+With `-gateway headers` or `-gateway context`, each class can include `header_shadow`. Keys combine the advisory category, field, normal support and actual response decision. The separate `novelty_total/passed` and `novelty_total/blocked` entries overlap those categories. Never add them to detections. Compare each class against the same frozen profile and site settings. Count newly flagged normal traffic, missed attacks flagged for review and already blocked requests separately. The raw transaction track has no Caddy correlation ID.
 
-Use `-gateway headers` to train a shape profile with the optional header evidence, `-gateway shape` to measure the same policy without that option, or `-gateway precision` for the baseline. The benchmark selects shape enforcement for the headers experiment. All three use the same Caddyfile, pinned connector, public splits and site options. For a direct comparison keep the same site contract across runs.
+Use `-gateway headers` to train a shape profile with the optional header evidence, `-gateway shape` to measure the same policy without that option, or `-gateway precision` for the baseline. The headers experiment selects shape enforcement. Use `-gateway context` for the same training procedure with the additional [context checks](operations.md#shape-enforcement) enabled. `collision_signals` counts confirmed method-specific keys, including keys that never affect a verdict. All modes use the same Caddyfile, pinned connector, public splits and site options. For a direct comparison keep the same site contract across runs.
 
 ```sh
 CGO_ENABLED=0 go run -mod=readonly ./cmd/waf-benchmark \
@@ -95,6 +95,15 @@ The benchmark serializes the trained profile and reloads it through the gateway 
 | `caddy_http1_unique_new_inputs` | Secondary view of `caddy_http1` excluding training overlap and repeated method, target and form combinations. |
 
 Keep `caddy_http1` as the primary original-target view. For full recall divide `waf_blocked` by `total` for anomalies. For normal requests use `not_passed_per_total` so a rejected request cannot silently disappear. Compare the restored view separately. The `header_signals` count describes confirmed training signals. When present, `accept_encoding` and `accept_language` report fit and calibration support for each [enabled grammar](operations.md#shape-enforcement). These counts are independent of the number of changed verdicts. The uniform view does not carry those recorded fields. Use the restored view to measure their effect.
+
+For each header policy, report the following measures together. Keep the original request targets and retain every test record in the full-class measures.
+
+| Measure | JSON field | Denominator |
+| --- | --- | --- |
+| HTTP/1 parse failure rate | `http1_rejected_per_total` | All records of that class |
+| WAF false-positive rate | `Valid.blocked_per_inspected` | Normal requests reaching the handler, null if none |
+| Full detection rate | `all_anomalies.waf_blocked_per_total` | All anomalies, including parser failures |
+| End-to-end normal failure rate | `Valid.not_passed_per_total` | All normal requests, including parser failures |
 
 Count `http1_rejected`, `waf_blocked` and `passed` separately. Their sum must equal `total`. Use `not_passed_per_total` to include every parser rejection. Use `blocked_per_inspected` only for the conditional WAF rate. An HTTP parser rejection gives no evidence of application attack detection. Report both denominators. Rule 10010 distinguishes additional shape blocks from existing profile and CRS blocks. The handler runs without a network listener, live origin, controller or temporary rules. It uses the connector's own URL handling after parsing. The raw logical view never changes the target.
 

@@ -126,6 +126,53 @@ func TestHeaderReview(t *testing.T) {
 			}
 		}
 	}
+
+	// Remove the legacy dictionary to isolate the context decision. Reload
+	// the same frozen profile through the real connector in both modes.
+	p.Shape.HeaderSignals = nil
+	if len(p.Shape.Collisions) != 2 {
+		t.Fatalf("learned %d context keys", len(p.Shape.Collisions))
+	}
+	for _, mode := range []string{"shape", "context"} {
+		var h caddyhttp.MiddlewareHandler
+		var stop func()
+		_, err = buildConfigured(p, "utf-8", "0", mode, func(conf string) error {
+			var e error
+			h, stop, e = loadHandler(conf)
+			return e
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer stop()
+		for _, tc := range []struct {
+			name     string
+			index    int
+			change   func(http.Header)
+			eligible bool
+		}{
+			{"known agent", 300, nil, true},
+			{"embedded cookie", 301, nil, true},
+			{"duplicate cookie", 301, func(h http.Header) { h.Add("Cookie", "another=one") }, false},
+			{"two signals", 300, func(h http.Header) { h.Set("Cookie", cookie) }, false},
+			{"different structure", 301, func(h http.Header) { h.Set("Cookie", "tag=web.config") }, false},
+			{"invalid negotiation", 300, func(h http.Header) { h.Set("Accept-Encoding", "gzip;q=1.01") }, false},
+			{"novel language", 301, func(h http.Header) { h.Set("Accept-Language", "en-GB, de-AT;q=0.8, es;q=0.5") }, false},
+		} {
+			r := normal(tc.index)
+			if tc.change != nil {
+				tc.change(r.headers)
+			}
+			d, e := throughRequest(h, r.readWithHeaders(true, true))
+			if e != nil || d.rejected || (d.rule == 0) != (mode == "context" && tc.eligible) {
+				t.Errorf("%s %s got %+v err=%v", mode, tc.name, d, e)
+			}
+		}
+	}
+	p.Shape.Review = nil
+	if _, err = buildConfigured(p, "utf-8", "0", "context", nil); err == nil {
+		t.Fatal("context accepted a missing header review model")
+	}
 }
 
 func TestRestoredHeadersAreBounded(t *testing.T) {

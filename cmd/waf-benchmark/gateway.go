@@ -86,15 +86,17 @@ func throughRequest(handler caddyhttp.MiddlewareHandler, req *http.Request) (dec
 }
 
 type gatewayCounts struct {
-	Shadow          map[string]int `json:"header_shadow,omitempty"`
-	Total           int            `json:"total"`
-	Rejected        int            `json:"http1_rejected"`
-	Inspected       int            `json:"inspected"`
-	Blocked         int            `json:"waf_blocked"`
-	Passed          int            `json:"passed"`
-	Rules           map[int]int    `json:"interruption_rules"`
-	BlockedFraction *float64       `json:"blocked_per_inspected"`
-	FailureFraction float64        `json:"not_passed_per_total"`
+	Shadow            map[string]int `json:"header_shadow,omitempty"`
+	Total             int            `json:"total"`
+	Rejected          int            `json:"http1_rejected"`
+	Inspected         int            `json:"inspected"`
+	Blocked           int            `json:"waf_blocked"`
+	Passed            int            `json:"passed"`
+	Rules             map[int]int    `json:"interruption_rules"`
+	BlockedFraction   *float64       `json:"blocked_per_inspected"`
+	ParserFraction    float64        `json:"http1_rejected_per_total"`
+	DetectionFraction float64        `json:"waf_blocked_per_total"`
+	FailureFraction   float64        `json:"not_passed_per_total"`
 }
 type gatewayTrack map[string]*gatewayCounts
 
@@ -131,25 +133,28 @@ func (tr gatewayTrack) add(label string, d decision) {
 		f := float64(c.Blocked) / float64(c.Inspected)
 		c.BlockedFraction = &f
 	}
+	c.ParserFraction = float64(c.Rejected) / float64(c.Total)
+	c.DetectionFraction = float64(c.Blocked) / float64(c.Total)
 	c.FailureFraction = float64(c.Total-c.Passed) / float64(c.Total)
 }
 
 type gatewayResult struct {
-	Client          gatewayTrack                  `json:"caddy_http1_client_encoded"`
-	RejectedByCause map[string]gatewayTrack       `json:"client_retry_by_cause"`
-	Encoding        requestprofile.GrammarSupport `json:"accept_encoding,omitzero"`
-	Language        requestprofile.GrammarSupport `json:"accept_language,omitzero"`
-	Restored        gatewayTrack                  `json:"caddy_http1_restored_headers"`
-	RestoredUnique  gatewayTrack                  `json:"caddy_http1_restored_unique"`
-	HeaderSignals   int                           `json:"header_signals,omitempty"`
-	PrecisionFit    int                           `json:"precision_fit"`
-	Unique          gatewayTrack                  `json:"caddy_http1_unique_new_inputs"`
-	Fit             int                           `json:"shape_fit,omitempty"`
-	Calibration     int                           `json:"shape_calibration,omitempty"`
-	Cutoff          *requestprofile.ShapeScore    `json:"cutoff,omitempty"`
-	Raw             gatewayTrack                  `json:"uniform_raw_target"`
-	Caddy           gatewayTrack                  `json:"caddy_http1"`
-	Cookies         gatewayTrack                  `json:"caddy_http1_with_cookies"`
+	Client           gatewayTrack                  `json:"caddy_http1_client_encoded"`
+	RejectedByCause  map[string]gatewayTrack       `json:"client_retry_by_cause"`
+	Encoding         requestprofile.GrammarSupport `json:"accept_encoding,omitzero"`
+	Language         requestprofile.GrammarSupport `json:"accept_language,omitzero"`
+	Restored         gatewayTrack                  `json:"caddy_http1_restored_headers"`
+	RestoredUnique   gatewayTrack                  `json:"caddy_http1_restored_unique"`
+	CollisionSignals int                           `json:"collision_signals,omitempty"`
+	HeaderSignals    int                           `json:"header_signals,omitempty"`
+	PrecisionFit     int                           `json:"precision_fit"`
+	Unique           gatewayTrack                  `json:"caddy_http1_unique_new_inputs"`
+	Fit              int                           `json:"shape_fit,omitempty"`
+	Calibration      int                           `json:"shape_calibration,omitempty"`
+	Cutoff           *requestprofile.ShapeScore    `json:"cutoff,omitempty"`
+	Raw              gatewayTrack                  `json:"uniform_raw_target"`
+	Caddy            gatewayTrack                  `json:"caddy_http1"`
+	Cookies          gatewayTrack                  `json:"caddy_http1_with_cookies"`
 }
 
 func newGatewayResult(fit int) *gatewayResult {
@@ -256,7 +261,7 @@ func evaluateGateway(root string, ds dataset, charset, put, mode string) (*gatew
 	}
 	g := newGatewayResult(len(train))
 	var p *requestprofile.Profile
-	if mode == "shape" || mode == "headers" {
+	if mode == "shape" || mode == "headers" || mode == "context" {
 		for _, r := range train {
 			if r.label != "Valid" {
 				return nil, errors.New("non-normal shape training record")
@@ -264,15 +269,18 @@ func evaluateGateway(root string, ds dataset, charset, put, mode string) (*gatew
 		}
 		g.Fit = 4 * len(train) / 5
 		g.Calibration = len(train) - g.Fit
-		if mode == "headers" {
+		if mode == "headers" || mode == "context" {
 			p, err = requestprofile.FitGatewayProfile(headerInputs(train[:g.Fit]), headerInputs(train[g.Fit:]), true)
-			mode = "shape"
+			if mode == "headers" {
+				mode = "shape"
+			}
 		} else {
 			p, err = requestprofile.FitGatewayShapes(shapeInputs([][]record{train[:g.Fit]}, true), shapeInputs([][]record{train[g.Fit:]}, true))
 		}
 		if err == nil {
 			g.Cutoff = &p.Shape.Cutoff
 			g.HeaderSignals = len(p.Shape.HeaderSignals)
+			g.CollisionSignals = len(p.Shape.Collisions)
 			g.Encoding, g.Language = p.Shape.Encoding, p.Shape.Language
 		}
 	} else {
@@ -307,7 +315,7 @@ func evaluateGateway(root string, ds dataset, charset, put, mode string) (*gatew
 }
 
 func runGateway(root, which, charset, put, mode string, w io.Writer) error {
-	if _, ok := datasets[which]; root == "" || (!ok && which != "all") || (mode != "shape" && mode != "precision" && mode != "headers") || (charset != "utf-8" && charset != "iso-8859-1") {
+	if _, ok := datasets[which]; root == "" || (!ok && which != "all") || (mode != "shape" && mode != "precision" && mode != "headers" && mode != "context") || (charset != "utf-8" && charset != "iso-8859-1") {
 		return errors.New("invalid gateway mode, directory, selection or charset")
 	}
 	out := map[string]*gatewayResult{}
